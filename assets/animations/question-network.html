@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>읽은 논문이 이어지며 질문이 자라는 과정</title>
+</head>
+<body>
+<noscript><img src="question-network.png" alt="다섯 분야의 논문 네트워크를 지나 나의 질문에 이르는 길" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 1장. LLM-Wiki를 시작하게 된 계기.
+ *
+ * 논문 한 편에서 시작한 작은 네트워크가 옆 분야로 넓어진다. 물음표는 연구자의 질문이다. 읽은 논문을
+ * 따라 옮겨 가며 조금씩 커지고, 여러 분야를 지난 뒤 자기 네트워크를 가진 질문이 된다. 네트워크가
+ * 커지는 만큼 화면이 뒤로 물러난다. 색은 분야, 주황색은 질문이 지나온 길이다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const GOLD = [240, 150, 36]
+  const FIELD = [
+    { ko: '신경과학', en: 'Neuroscience', hue: [58, 142, 128] },
+    { ko: '유전학', en: 'Genetics', hue: [82, 124, 184] },
+    { ko: '알고리즘', en: 'Algorithms', hue: [186, 146, 62] },
+    { ko: '통계학', en: 'Statistics', hue: [146, 108, 172] },
+    { ko: '뇌 발달', en: 'Brain development', hue: [216, 106, 92] },
+  ]
+  const ROUTE = [0, 1, 3, 4] // 질문이 지나가는 분야. 알고리즘은 유전학에서 갈라진다.
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+
+  // 분야마다 첫 논문이 나타나는 시각과 간격(초)
+  const OPEN = [0.4, 9.2, 12, 14.8, 19]
+  const STEP = [0.82, 0.42, 0.4, 0.4, 0.36]
+  const OWN = 24.6
+  const BACK = 28.4
+  const END = 33
+  const DW = 19
+  const DH = 25
+
+  let P
+
+  function setup(view) {
+    const { narrow } = view
+    const random = seeded(21)
+    const W = narrow ? 350 : 722
+    const H = narrow ? 610 : 450
+    const at = narrow
+      ? [[88, 100], [258, 118], [82, 290], [262, 292], [92, 478]]
+      : [[104, 160], [274, 112], [232, 330], [440, 128], [424, 334]]
+    const [rx, ry] = narrow ? [58, 54] : [64, 56]
+    const own = narrow ? { x: 256, y: 484 } : { x: 616, y: 226 }
+
+    // 가운데 한 편과 둘레의 일곱 편
+    const fields = at.map(([cx, cy], f) => {
+      const turn = random() * 6
+      const nodes = [{ x: cx + 4 * (random() - 0.5), y: cy + 4 * (random() - 0.5) }]
+      for (let i = 0; i < 7; i++) {
+        const a = turn + (Math.PI * 2 * i) / 7 + 0.3 * (random() - 0.5)
+        const r = 0.86 + 0.2 * random()
+        nodes.push({ x: cx + rx * r * Math.cos(a), y: cy + ry * r * Math.sin(a) })
+      }
+      nodes.forEach((n) => Object.assign(n, { f, tilt: 0.22 * (random() - 0.5), turn: random() * 6 }))
+      return nodes
+    })
+    const nearest = (nodes, to) => [...nodes].sort((a, b) => far(a, to) - far(b, to))[0]
+    const middle = (f) => (f < 0 ? own : { x: at[f][0], y: at[f][1] })
+
+    // 들어온 논문에서 가까운 순서로 읽어 나간다. 새 논문은 이미 읽은 가장 가까운 논문과 이어진다.
+    const edges = []
+    const gates = {}
+    const before = { 0: null, 1: 0, 2: 1, 3: 1, 4: 3 }
+    fields.forEach((nodes, f) => {
+      const from = before[f]
+      const enter = from === null ? nodes[0] : nearest(nodes, middle(from))
+      const next = { 0: 1, 1: 3, 3: 4, 4: -1 }[f]
+      const leave = next === undefined ? null : nearest(nodes.filter((n) => n !== enter), middle(next))
+      gates[f] = { enter, leave }
+      const order = [...nodes].sort((a, b) => far(a, enter) - far(b, enter))
+      order.forEach((n, i) => {
+        n.t = OPEN[f] + STEP[f] * i + (f === 0 && i ? 1 : 0)
+        const read = order.slice(0, i)
+        const parent = i ? nearest(read, n) : null
+        n.from = parent || (from === null ? null : nearest(fields[from], n))
+        if (n.from) edges.push({ a: n.from, b: n, t: n.t - 0.25, hue: parent ? FIELD[f].hue : null })
+        for (const m of read) if (m !== parent && far(m, n) < (narrow ? 62 : 68)) edges.push({ a: m, b: n, t: n.t + 0.35, hue: FIELD[f].hue })
+      })
+    })
+    // 분야 사이의 느슨한 연결
+    for (const [f, g, count] of [[0, 1, 2], [0, 2, 2], [1, 2, 1], [1, 3, 2], [2, 4, 2], [2, 3, 1], [3, 4, 2]]) {
+      const pairs = []
+      for (const a of fields[f]) for (const b of fields[g]) pairs.push({ a, b, d: far(a, b) })
+      pairs.sort((p, q) => p.d - q.d)
+      const used = new Set()
+      for (const { a, b } of pairs) {
+        if (used.size >= count * 2) break
+        if (used.has(a) || used.has(b)) continue
+        used.add(a).add(b)
+        if (!edges.some((e) => e.a === a && e.b === b)) edges.push({ a, b, t: Math.max(a.t, b.t) + 0.6, hue: null })
+      }
+    }
+
+    // 질문 둘레에 새로 모이는 논문
+    const R = narrow ? 58 : 76
+    const ring = [0, 1, 3, 4, 2, 1, 4, 3].map((f, i) => {
+      const a = (narrow ? -2 : -1.77) + (Math.PI * 2 * i) / 8 + 0.2 * (random() - 0.5)
+      const r = R * (0.94 + 0.14 * random())
+      return { x: own.x + r * Math.cos(a), y: own.y + r * Math.sin(a), f, tilt: 0.22 * (random() - 0.5), turn: random() * 6, t: OWN + 0.7 + 0.28 * i }
+    })
+
+    // 질문이 지나가는 점과 도착 시각
+    const stops = []
+    const go = (n, t0, t1) => stops.push({ x: n.x, y: n.y, n, t0, t1 })
+    const hop = [[1.1, 1.1], [9, 10], [14.6, 15.6], [18.8, 19.7]]
+    const out = [[6.6, 7.6], [12.4, 13.2], [17.2, 17.9], [21.6, 22.3]]
+    ROUTE.forEach((f, i) => {
+      const { enter, leave } = gates[f]
+      go(enter, ...hop[i])
+      const via = fields[f][0]
+      if (via !== enter && via !== leave) go(via, mix(hop[i][1], out[i][0], 0.4), mix(hop[i][1], out[i][0], 0.4) + 0.7)
+      go(leave, ...out[i])
+    })
+    go(own, 23, OWN)
+
+    // 화면이 물러나는 순서: 시각, 가운데, 배율
+    const c = (f) => at[f]
+    const full = [W / 2, H / 2, 1]
+    const pair = narrow ? [W / 2, 128, 1.02] : [205, 150, 1.64]
+    const shots = [
+      [0, ...c(0), narrow ? 2.1 : 2.75],
+      [3.4, ...c(0), narrow ? 2.1 : 2.75],
+      [6.4, ...c(0), narrow ? 1.75 : 2.3],
+      [8.2, ...c(0), narrow ? 1.75 : 2.3],
+      [10, ...pair],
+      [11.6, ...pair],
+      [14, ...(narrow ? [W / 2, 205, 1.01] : [300, 219, 1.1])],
+      [15, ...(narrow ? [W / 2, 205, 1.01] : [300, 219, 1.1])],
+      [17, ...(narrow ? full : [300, 219, 1.1])],
+      [21.6, ...(narrow ? full : [300, 219, 1.1])],
+      [23.6, ...full],
+      [END, ...full],
+    ]
+    const labels = narrow
+      ? [[88, 26], [258, 40], [82, 216], [262, 218], [92, 404]]
+      : [[104, 82], [274, 36], [232, 410], [440, 48], [424, 414]]
+    P = { W, H, fields, edges, ring, own, stops, shots, labels, at, gates, narrow }
+    P.trail = curve(stops)
+  }
+
+  /** 지나간 점을 부드럽게 잇는 곡선. 구간마다 잘게 나눈 점을 돌려준다 */
+  function curve(points) {
+    const out = []
+    for (let i = 0; i + 1 < points.length; i++) {
+      const p = [points[Math.max(0, i - 1)], points[i], points[i + 1], points[Math.min(points.length - 1, i + 2)]]
+      const seg = []
+      for (let k = 0; k <= 20; k++) {
+        const t = k / 20
+        // 카디널 스플라인(장력 0.35)
+        const h = (a) => {
+          const m1 = 0.35 * (p[2][a] - p[0][a])
+          const m2 = 0.35 * (p[3][a] - p[1][a])
+          const t2 = t * t
+          const t3 = t2 * t
+          return (2 * t3 - 3 * t2 + 1) * p[1][a] + (t3 - 2 * t2 + t) * m1 + (3 * t2 - 2 * t3) * p[2][a] + (t3 - t2) * m2
+        }
+        seg.push([h('x'), h('y')])
+      }
+      out.push(seg)
+    }
+    return out
+  }
+
+  function camera(time) {
+    const { shots } = P
+    let i = 0
+    while (i + 2 < shots.length && time >= shots[i + 1][0]) i++
+    const [a, b] = [shots[i], shots[i + 1]]
+    const e = phase(time, a[0], b[0])
+    return { x: mix(a[1], b[1], e), y: mix(a[2], b[2], e), z: Math.exp(mix(Math.log(a[3]), Math.log(b[3]), e)) }
+  }
+
+  function text(pen, x, y, str, alpha, { size = 13, weight = 600, color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = 'center'
+    pen.lineWidth = 4
+    pen.lineJoin = 'round'
+    pen.strokeStyle = `rgba(233,238,238,${0.9 * alpha})`
+    pen.strokeText(str, x, y)
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  /** 논문 한 편. 머리의 띠가 분야의 색이다 */
+  function paper(pen, n, time, glow) {
+    const come = phase(time, n.t, n.t + 0.5)
+    if (come <= 0) return
+    const pop = come * (1 + 0.35 * Math.sin(Math.PI * come) * (1 - come))
+    const hue = FIELD[n.f].hue
+    const fresh = 1 - phase(time, n.t + 0.5, n.t + 1.5)
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(n.x + 0.8 * Math.sin(0.8 * time + n.turn), n.y + 0.8 * Math.cos(0.7 * time + 1.3 * n.turn))
+    pen.rotate(n.tilt)
+    pen.scale(pop, pop)
+    const lit = Math.max(glow, 0.7 * fresh)
+    if (lit > 0) {
+      pen.fillStyle = rgba([255, 205, 72], 0.8 * lit)
+      pen.beginPath()
+      pen.roundRect(-DW / 2 - 3, -DH / 2 - 3, DW + 6, DH + 6, 3.5)
+      pen.fill()
+    }
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.25)'
+    pen.shadowBlur = 6
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(-DW / 2, -DH / 2, DW, DH, 1.6)
+    pen.fill()
+    pen.restore()
+    pen.fillStyle = rgba(hue, 1)
+    pen.beginPath()
+    pen.roundRect(-DW / 2, -DH / 2, DW, 5.4, [1.6, 1.6, 0, 0])
+    pen.fill()
+    pen.strokeStyle = rgba(hue, 0.75)
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.roundRect(-DW / 2, -DH / 2, DW, DH, 1.6)
+    pen.stroke()
+    pen.fillStyle = rgba(INK, 0.36)
+    for (let i = 0; i < 5; i++) for (const c of [0, 7.7]) pen.fillRect(-DW / 2 + 2.4 + c, -DH / 2 + 8.4 + 2.9 * i, i === 4 && c ? 3.6 : 6.4, 1.1)
+    pen.restore()
+  }
+
+  function line(pen, a, b, grown, color, width) {
+    if (grown <= 0) return
+    pen.strokeStyle = color
+    pen.lineWidth = width
+    pen.beginPath()
+    pen.moveTo(a.x, a.y)
+    pen.lineTo(mix(a.x, b.x, grown), mix(a.y, b.y, grown))
+    pen.stroke()
+  }
+
+  /** 질문의 자리: 지나온 구간 수와 지금 구간에서 나아간 정도 */
+  function where(time) {
+    const { stops, trail } = P
+    let i = 0
+    while (i + 1 < stops.length && time >= stops[i + 1].t0) i++
+    if (i === 0) return { seg: 0, e: 0, x: stops[0].x, y: stops[0].y }
+    const e = phase(time, stops[i].t0, stops[i].t1)
+    const [x, y] = trail[i - 1][Math.round(e * 20)]
+    const j = Math.min(19, Math.floor(e * 20))
+    const u = e * 20 - j
+    const [p, q] = [trail[i - 1][j], trail[i - 1][j + 1]]
+    return { seg: i - 1, e, x: e >= 1 ? x : mix(p[0], q[0], u), y: e >= 1 ? y : mix(p[1], q[1], u) }
+  }
+
+  function route(pen, q, color, width) {
+    pen.strokeStyle = color
+    pen.lineWidth = width
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    P.trail.forEach((seg, i) => {
+      if (i > q.seg) return
+      const last = i === q.seg ? Math.floor(q.e * 20) : 20
+      for (let k = 0; k <= last; k++) pen[i || k ? 'lineTo' : 'moveTo'](...seg[k])
+    })
+    pen.lineTo(q.x, q.y)
+    pen.stroke()
+    pen.lineCap = 'butt'
+  }
+
+  function paint(pen, time, view) {
+    const { W, H, fields, edges, ring, own, stops, labels, narrow } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+    const cam = camera(time)
+    pen.save()
+    pen.translate(W / 2, H / 2)
+    pen.scale(cam.z, cam.z)
+    pen.translate(-cam.x, -cam.y)
+    const thin = 1 / Math.sqrt(cam.z)
+
+    for (const { a, b, t, hue } of edges) line(pen, a, b, phase(time, t, t + 0.6), hue ? rgba(hue, 0.5) : rgba(INK, 0.26), (hue ? 1.1 : 0.9) * thin)
+    for (const n of ring) line(pen, own, n, phase(time, n.t - 0.2, n.t + 0.4), rgba(FIELD[n.f].hue, 0.6), 1.2)
+
+    const asked = phase(time, stops[0].t0, stops[0].t0 + 0.7)
+    const q = where(time)
+    // 질문이 지금까지 읽은 논문과 이어진다.
+    const recall = fields.map((nodes, f) => ({ n: [...nodes].sort((a, b) => far(a, own) - far(b, own))[f === 0 ? 2 : 1], t: BACK + 0.3 * f }))
+    for (const { n, t } of recall) {
+      const grown = phase(time, t, t + 0.9)
+      if (grown <= 0) continue
+      const [cx, cy] = narrow ? [(n.x + own.x) / 2 + 14, (n.y + own.y) / 2] : [(n.x + own.x) / 2, (n.y + own.y) / 2 + (n.y < own.y ? -26 : 26)]
+      pen.strokeStyle = rgba(GOLD, 0.75)
+      pen.lineWidth = 1.5
+      pen.setLineDash([4, 4])
+      pen.lineDashOffset = 14 * time
+      pen.beginPath()
+      for (let k = 0; k <= 24; k++) {
+        const u = (grown * k) / 24
+        const p = [0, 1].map((i) => (1 - u) ** 2 * [own.x, own.y][i] + 2 * u * (1 - u) * [cx, cy][i] + u * u * [n.x, n.y][i])
+        pen[k ? 'lineTo' : 'moveTo'](...p)
+      }
+      pen.stroke()
+      pen.setLineDash([])
+    }
+    if (asked > 0) {
+      route(pen, q, rgba([255, 205, 72], 0.45), 7 * thin)
+      route(pen, q, rgba(GOLD, 1), 2.6 * thin)
+    }
+
+    const glow = (n) => {
+      let v = 0
+      for (const s of stops) if (s.n === n) v = Math.max(v, phase(time, s.t1 - 0.2, s.t1 + 0.1))
+      for (const r of recall) if (r.n === n) v = Math.max(v, phase(time, r.t + 0.7, r.t + 1.1))
+      return v
+    }
+    for (const nodes of fields) for (const n of nodes) paper(pen, n, time, glow(n))
+    for (const n of ring) paper(pen, n, time, 0)
+
+    // 질문. 논문을 지날 때마다 커진다.
+    if (asked > 0) {
+      const home = phase(time, 23.2, OWN + 0.4)
+      const grow = mix(5.6, 11, clamp((time - 1) / 21))
+      const r = mix(grow, narrow ? 21 : 27, home) * asked * (1 + 0.035 * Math.sin(3 * time))
+      const x = q.x + mix(9, 0, home)
+      const y = q.y - mix(12, 0, home)
+      pen.fillStyle = rgba([255, 205, 72], 0.4)
+      pen.beginPath()
+      pen.arc(x, y, r * 1.35, 0, Math.PI * 2)
+      pen.fill()
+      pen.fillStyle = rgba(GOLD, 1)
+      pen.beginPath()
+      pen.arc(x, y, r, 0, Math.PI * 2)
+      pen.fill()
+      pen.fillStyle = '#fff'
+      pen.font = `700 ${1.5 * r}px ${P.font}`
+      pen.textAlign = 'center'
+      pen.fillText('?', x, y + 0.53 * r)
+    }
+    pen.restore()
+
+    // 분야 이름은 화면이 물러나도 같은 크기로 적는다.
+    const spot = (x, y) => [W / 2 + (x - cam.x) * cam.z, H / 2 + (y - cam.y) * cam.z]
+    FIELD.forEach((f, i) => {
+      const from = OPEN[i] + (i ? 0.3 : 3)
+      text(pen, ...spot(...labels[i]), view.L(f.ko, f.en), phase(time, from, from + 0.7), { size: 13.5, color: f.hue.map((v) => v * 0.8) })
+    })
+    text(pen, own.x, own.y + (narrow ? 94 : 116), view.L('나의 질문', 'My own question'), phase(time, OWN + 0.3, OWN + 1), { size: 15, weight: 700, color: [186, 104, 10] })
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 610] : [722, 450]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time, { L }) {
+      if (time < 3.2) return L('논문 한 편을 읽고 작은 질문이 하나 생긴다.', 'Reading one paper raises one small question.')
+      if (time < 8.8) return L('관심사를 따라 읽다 보면 새로 읽은 논문이 앞서 읽은 논문과 이어진다. 작은 네트워크가 생긴다.', 'Reading along an interest, each new paper connects to earlier ones. A small network forms.')
+      if (time < 14.4) return L('질문은 옆 분야로 넘어간다. 거기서 읽은 논문이 처음의 네트워크와 이어진다.', 'The question crosses into a neighbouring field, and the papers read there join the first network.')
+      if (time < 22.8) return L('분야를 옮겨 갈 때마다 네트워크가 넓어지고 질문도 함께 자란다.', 'With each new field the network widens, and the question grows with it.')
+      if (time < BACK - 0.2) return L('여러 분야의 논문이 이어진 자리에서 나의 질문이 나온다. 이 질문을 중심으로 다시 논문을 읽는다.', 'Where papers from many fields meet, my own question emerges. Reading starts again around it.')
+      return L('이 질문은 지금까지 읽은 논문들과 이어져 있다. 그 연결을 남겨 두고 다시 꺼낼 곳이 필요하다.', 'The question is tied to everything read so far. Those connections need a place to be kept and found again.')
+    },
+    alt: ({ L }) =>
+      L(
+        '신경과학 논문 한 편에서 시작한 네트워크가 유전학, 알고리즘, 통계학, 뇌 발달로 넓어진다. 물음표로 나타낸 질문이 논문을 따라 옮겨 가며 커지고, 마지막에는 여러 분야의 논문에 둘러싸인 나의 질문이 된다.',
+        'A network that starts from one neuroscience paper widens into genetics, algorithms, statistics and brain development. A question mark travels along the papers, growing, and ends as my own question surrounded by papers from every field.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>

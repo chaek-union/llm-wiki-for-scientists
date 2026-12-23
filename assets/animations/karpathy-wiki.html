@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>흩어진 자료가 위키로 이어지는 과정</title>
+</head>
+<body>
+<noscript><img src="karpathy-wiki.png" alt="주제별 위키 페이지와 그 사이의 링크, 가운데의 AI 에이전트" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 3장. 카파시가 제안한 LLM-Wiki.
+ *
+ * 흩어진 자료를 AI 에이전트가 하나씩 읽어 주제를 알아낸다. 같은 주제끼리 묶고 주제마다 위키 페이지를
+ * 쓴 뒤 관련 있는 페이지를 링크로 잇는다. 질문이 오면 에이전트는 페이지와 링크를 따라가 답하고,
+ * 그 답과 새 자료를 다시 위키에 적는다. 색은 주제, 노란색은 지금 쓰이는 부분이다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const TEAL = [45, 106, 106]
+  const HUE = [[214, 106, 84], [92, 126, 178], [58, 142, 128], [150, 112, 168]]
+  const NAME = ['A', 'B', 'C', 'D']
+  const LINKS = [[0, 2], [2, 3], [1, 3]] // 이어지는 주제
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // 시각(초)
+  const READ = [2.6, 6.2]
+  const GROUP = [6.5, 8.6]
+  const WRITE = [9, 13.3]
+  const LINK = [14, 16.4]
+  const ASK = 17.4
+  const SAVE = 23.4
+  const NEW = 26.6
+  const END = 34
+  const EACH = 5 // 주제마다 자료 수
+  const DW = 34
+  const DH = 45
+
+  let P
+
+  function setup(view) {
+    const { narrow } = view
+    const random = seeded(8)
+    const W = narrow ? 350 : 722
+    const H = narrow ? 656 : 470
+    const pw = narrow ? 104 : 118
+    const ph = narrow ? 118 : 138
+    const pages = narrow
+      ? [[92, 206], [92, 468], [258, 206], [258, 468]]
+      : [[208, 126], [208, 354], [514, 126], [514, 354]]
+    const agent = narrow ? [175, 330] : [361, 236]
+
+    // 묶인 자리. 위키의 바깥쪽에 주제별로 모인다.
+    const seat = (topic, k) => {
+      const [cx, cy] = pages[topic]
+      if (narrow) {
+        const y = topic % 2 ? 572 + 50 * Math.floor(k / 3) : 100 - 50 * Math.floor(k / 3)
+        return [cx + 42 * ((k % 3) - 1), y]
+      }
+      const side = topic < 2 ? -1 : 1
+      return [cx + side * (98 + 42 * (k % 2)), cy - 50 + 50 * Math.floor(k / 2)]
+    }
+
+    // 처음에는 가운데의 에이전트를 피해 고르게 흩어진다.
+    const placed = []
+    const docs = []
+    for (let k = 0; k < EACH; k++)
+      for (let topic = 0; topic < 4; topic++) {
+        let best = -1
+        let home
+        for (let c = 0; c < 60; c++) {
+          const p = [32 + random() * (W - 64), 40 + random() * (H - 80)]
+          if (Math.hypot(p[0] - agent[0], (p[1] - agent[1]) * 1.1) < (narrow ? 62 : 84)) continue
+          const near = Math.min(...placed.map((q) => Math.hypot(p[0] - q[0], (p[1] - q[1]) * 0.85)), 400)
+          if (near > best) [best, home] = [near, p]
+        }
+        placed.push(home)
+        docs.push({ topic, k, home, seat: seat(topic, k), tilt: 0.5 * (random() - 0.5), kind: Math.floor(random() * 4), turn: random() * 6 })
+      }
+    // 에이전트가 읽는 순서는 가까운 것부터 시계 방향이다.
+    const order = [...docs].sort((a, b) => Math.atan2(a.home[1] - agent[1], a.home[0] - agent[0]) - Math.atan2(b.home[1] - agent[1], b.home[0] - agent[0]))
+    order.forEach((d, i) => (d.read = READ[0] + ((READ[1] - READ[0] - 0.4) * i) / (order.length - 1)))
+    docs.forEach((d, i) => {
+      d.start = 0.05 + 0.06 * i
+      d.move = GROUP[0] + 0.12 * d.topic + 0.06 * d.k
+      d.feed = WRITE[0] + 0.5 + 0.62 * d.k + 0.12 * d.topic
+    })
+    const extra = { topic: 0, k: EACH, home: narrow ? [40, -40] : [361, -40], seat: seat(0, EACH), tilt: 0.12, kind: 0, turn: 1 }
+    const frame = narrow ? [28, 132, 294, 410] : [138, 40, 446, 398]
+    P = { W, H, pw, ph, pages, agent, docs, extra, frame, narrow }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha, { size = 12, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function paper(pen, x, y, w, h, r, blur = 9) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+
+  /** 원본 자료 한 장. 논문, 그림, 표, 메모의 네 모양이 있다. known은 주제를 알아낸 정도 */
+  function doc(pen, x, y, s, tilt, d, alpha, known, lit) {
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.rotate(tilt)
+    pen.scale(s, s)
+    if (lit > 0) {
+      pen.fillStyle = rgba(MARK, 0.75 * lit)
+      pen.beginPath()
+      pen.roundRect(-DW / 2 - 4, -DH / 2 - 4, DW + 8, DH + 8, 4)
+      pen.fill()
+    }
+    paper(pen, -DW / 2, -DH / 2, DW, DH, 1.5)
+    const L = -DW / 2 + 4
+    const T = -DH / 2 + 6
+    const bar = (bx, by, w, h = 1.5, a = 0.36) => {
+      pen.fillStyle = rgba(INK, a)
+      pen.fillRect(bx, by, w, h)
+    }
+    if (d.kind === 0) {
+      bar(L, T, 20, 2.4, 0.7)
+      for (let i = 0; i < 8; i++) for (const c of [0, 13.8]) bar(L + c, T + 6 + 3.8 * i, i === 7 && c ? 7 : 12.2)
+    } else if (d.kind === 1) {
+      bar(L, T, 15, 2.4, 0.7)
+      ;[8, 13, 10, 17].forEach((v, i) => {
+        pen.fillStyle = rgba(INK, 0.42)
+        pen.fillRect(L + 2 + 6 * i, T + 23 - v, 4, v)
+      })
+      bar(L, T + 24, 26, 0.8, 0.6)
+      for (let i = 0; i < 2; i++) bar(L, T + 28 + 4 * i, i ? 15 : 26)
+    } else if (d.kind === 2) {
+      bar(L, T, 12, 2.4, 0.7)
+      for (let r = 0; r < 6; r++) for (let c = 0; c < 3; c++) bar(L + 9 * c, T + 7 + 4.8 * r, 7, 1.6, r ? 0.3 : 0.6)
+    } else {
+      for (let i = 0; i < 7; i++) bar(L, T + 1 + 5 * i, [25, 21, 26, 14, 24, 26, 11][i])
+    }
+    if (known > 0) {
+      pen.fillStyle = rgba(HUE[d.topic], known)
+      pen.beginPath()
+      pen.roundRect(DW / 2 - 15, DH / 2 - 15, 18, 18, 9)
+      pen.fill()
+      text(pen, DW / 2 - 6, DH / 2 - 1.8, NAME[d.topic], known, { size: 11.5, weight: 600, align: 'center', color: [255, 255, 255] })
+    }
+    pen.restore()
+  }
+
+  /** 두 점을 잇는 휘어진 길 위의 점 */
+  function way(a, b, bend, t) {
+    const c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * bend, (a[1] + b[1]) / 2 + (b[0] - a[0]) * bend]
+    return [0, 1].map((i) => (1 - t) ** 2 * a[i] + 2 * t * (1 - t) * c[i] + t * t * b[i])
+  }
+  function line(pen, a, b, bend, grown, color, width, dash) {
+    if (grown <= 0) return
+    pen.strokeStyle = color
+    pen.lineWidth = width
+    pen.setLineDash(dash || [])
+    pen.beginPath()
+    for (let i = 0; i <= 24; i++) pen[i ? 'lineTo' : 'moveTo'](...way(a, b, bend, (grown * i) / 24))
+    pen.stroke()
+    pen.setLineDash([])
+  }
+  function spark(pen, a, b, bend, t, color = DEEP) {
+    if (t <= 0 || t >= 1) return
+    const e = phase(t, 0, 1)
+    for (let i = 0; i < 6; i++) {
+      const at = e - 0.045 * i
+      if (at < 0) break
+      const [x, y] = way(a, b, bend, at)
+      pen.fillStyle = rgba(color, 0.9 - 0.15 * i)
+      pen.beginPath()
+      pen.arc(x, y, 4.2 - 0.5 * i, 0, Math.PI * 2)
+      pen.fill()
+    }
+  }
+
+  /** 링크가 페이지의 어느 변에서 나가는지 */
+  function ends([a, b]) {
+    const { pages, pw, ph } = P
+    const [ax, ay] = pages[a]
+    const [bx, by] = pages[b]
+    return ax === bx ? [[ax, ay + ph / 2], [bx, by - ph / 2]] : [[ax + pw / 2, ay], [bx - pw / 2, by]]
+  }
+  /** 에이전트에서 페이지의 가까운 모서리까지 */
+  function reach(topic) {
+    const { pages, pw, ph, agent } = P
+    const [x, y] = pages[topic]
+    return [agent, [x + (x < agent[0] ? 1 : -1) * (pw / 2 - (P.narrow ? 26 : 4)), y + (y < agent[1] ? 1 : -1) * (ph / 2 - 6 + (P.narrow ? 6 : 0))]]
+  }
+
+  /* ---- 위키 페이지 ---- */
+
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.5))
+  function used(topic, time) {
+    let v = 0
+    if (topic === 0) v = Math.max(lit(time, ASK + 1.7, ASK + 5.2), lit(time, SAVE + 0.9, SAVE + 2.2), lit(time, NEW + 3, NEW + 4.3))
+    if (topic === 2) v = Math.max(lit(time, ASK + 2.9, ASK + 5.2), lit(time, SAVE + 0.9, SAVE + 2.2), lit(time, NEW + 4.1, NEW + 5.4))
+    return v
+  }
+
+  function page(pen, topic, time, view) {
+    const { pages, pw, ph } = P
+    const come = phase(time, WRITE[0] + 0.12 * topic, WRITE[0] + 0.5 + 0.12 * topic)
+    if (come <= 0) return
+    const [cx, cy] = pages[topic]
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(cx, cy)
+    pen.scale(0.8 + 0.2 * come, 0.8 + 0.2 * come)
+    pen.translate(-pw / 2, -ph / 2)
+    const on = used(topic, time)
+    if (on > 0) {
+      pen.fillStyle = rgba(MARK, 0.85 * on)
+      pen.beginPath()
+      pen.roundRect(-5, -5, pw + 10, ph + 10, 6)
+      pen.fill()
+    }
+    paper(pen, 0, 0, pw, ph, 3, 13)
+    text(pen, 11, 21, '#', 0.75, { size: 13, weight: 600, color: HUE[topic] })
+    text(pen, 23, 21, view.L(`${NAME[topic]} 주제`, `Topic ${NAME[topic]}`), 1, { size: 13, weight: 600 })
+    // 자료 하나를 읽을 때마다 한 줄씩 는다.
+    const rows = P.docs.filter((d) => d.topic === topic).map((d) => [d.feed + 0.75, HUE[topic]])
+    if (topic === 0 || topic === 2) {
+      rows.push([SAVE + 1.2, DEEP])
+      rows.push([topic ? NEW + 4.4 : NEW + 3.3, DEEP])
+    }
+    const width = pw - 22
+    rows.forEach(([at, color], i) => {
+      const go = phase(time, at, at + 0.45)
+      if (go <= 0) return
+      const fresh = 1 - phase(time, at + 0.7, at + 2)
+      pen.fillStyle = rgba(color.map((v, c) => mix(INK[c], v, fresh)), mix(0.34, 1, fresh))
+      pen.fillRect(11, 32 + (P.narrow ? 8.6 : 10.2) * i, width * [0.98, 0.9, 1, 0.84, 0.95, 0.92, 0.8][i] * go, 3)
+    })
+    // 다른 주제로 가는 링크
+    let x = 11
+    LINKS.forEach((pair, n) => {
+      if (!pair.includes(topic)) return
+      const other = pair[0] === topic ? pair[1] : pair[0]
+      const go = phase(time, LINK[0] + 0.7 * n + 0.6, LINK[0] + 0.7 * n + 1)
+      text(pen, x, ph - 10, `[[${NAME[other]}]]`, go, { size: 11, weight: 600, font: MONO, color: TEAL })
+      x += 40
+    })
+    pen.restore()
+  }
+
+  /* ---- 에이전트 ---- */
+
+  function robot(pen, time, busy, view) {
+    const [x, y] = P.agent
+    const come = phase(time, 1.5, 2.2)
+    if (come <= 0) return
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(x, y + 1.5 * Math.sin(1.7 * time))
+    pen.scale(0.7 + 0.3 * come, 0.7 + 0.3 * come)
+    if (busy > 0) {
+      pen.fillStyle = rgba(MARK, 0.42 * busy)
+      pen.beginPath()
+      pen.arc(0, 0, 39 + 2 * Math.sin(5 * time), 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.moveTo(0, -20)
+    pen.lineTo(0, -27)
+    pen.stroke()
+    dotAt(pen, 0, -29, 3, TEAL)
+    pen.fillStyle = rgba(TEAL, 1)
+    pen.beginPath()
+    pen.roundRect(-25, -20, 50, 38, 10)
+    pen.fill()
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(-19, -13, 38, 22, 7)
+    pen.fill()
+    const blink = Math.sin(time * 1.9) > 0.985 ? 0.15 : 1
+    pen.fillStyle = rgba(INK, 1)
+    for (const ex of [-8, 8]) {
+      pen.beginPath()
+      pen.ellipse(ex, -2, 2.7, 3.6 * blink, 0, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.restore()
+    text(pen, x, y + 35, view.L('AI 에이전트', 'AI agent'), 0.92 * come, { size: 12, weight: 600, align: 'center' })
+  }
+  function dotAt(pen, x, y, r, color) {
+    pen.fillStyle = rgba(color, 1)
+    pen.beginPath()
+    pen.arc(x, y, r, 0, Math.PI * 2)
+    pen.fill()
+  }
+
+  function bubble(pen, x, y, str, alpha, tags = []) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.font = `600 12.5px ${P.font}`
+    const w = pen.measureText(str).width + 22 + tags.length * 23
+    const left = x - w / 2
+    const top = y - 14 + 6 * (1 - alpha)
+    pen.fillStyle = rgba(INK, 1)
+    pen.beginPath()
+    pen.roundRect(left, top, w, 27, 13.5)
+    pen.fill()
+    text(pen, left + 11, top + 18, str, 1, { size: 12.5, weight: 600, color: [255, 255, 255] })
+    tags.forEach((topic, i) => {
+      const cx = left + w - 20 - 23 * (tags.length - 1 - i)
+      dotAt(pen, cx, top + 13.5, 9.5, HUE[topic])
+      text(pen, cx, top + 17.6, NAME[topic], 1, { size: 11.5, weight: 600, align: 'center', color: [255, 255, 255] })
+    })
+    pen.restore()
+  }
+
+  /* ---- 장면 ---- */
+
+  function place(d, time) {
+    const e = phase(time, d.move, d.move + 1.3)
+    const drift = 1 - e
+    return {
+      x: mix(d.home[0] + 2.5 * Math.sin(0.7 * time + d.turn), d.seat[0], e),
+      y: mix(d.home[1] + 2.5 * Math.cos(0.6 * time + 1.4 * d.turn), d.seat[1], e) - 20 * Math.sin(Math.PI * e),
+      s: mix(P.narrow ? 1.12 : 1.36, P.narrow ? 0.9 : 0.94, e),
+      tilt: d.tilt * mix(1, 0.12, e) + 0.03 * drift * Math.sin(time + d.turn),
+    }
+  }
+
+  function paint(pen, time, view) {
+    const { W, H, docs, extra, agent, pages, pw, ph, frame, narrow } = P
+    pen.globalAlpha = 1
+    pen.globalCompositeOperation = 'source-over'
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    // 위키의 범위
+    const wiki = phase(time, WRITE[0] - 0.3, WRITE[0] + 0.5)
+    if (wiki > 0) {
+      pen.fillStyle = `rgba(255,255,255,${0.5 * wiki})`
+      pen.beginPath()
+      pen.roundRect(...frame, 14)
+      pen.fill()
+      pen.strokeStyle = rgba(TEAL, 0.4 * wiki)
+      pen.lineWidth = 1.2
+      pen.stroke()
+      text(pen, frame[0] + frame[2] / 2, narrow ? 226 : frame[1] + 22, view.L('위키', 'Wiki'), wiki, { size: 13.5, weight: 600, align: 'center', color: TEAL })
+      const raw = view.L('원본 자료', 'Raw sources')
+      if (narrow) text(pen, W / 2, 16, raw, 0.8 * wiki, { size: 12.5, weight: 600, align: 'center' })
+      else for (const x of [frame[0] / 2, W - (W - frame[0] - frame[2]) / 2]) text(pen, x, 30, raw, 0.8 * wiki, { size: 12.5, weight: 600, align: 'center' })
+    }
+
+    // 자료와 페이지, 페이지와 페이지를 잇는 선
+    const resting = 1 - 0.45 * lit(time, ASK + 0.4, SAVE)
+    const inlet = (topic) => (narrow ? [pages[topic][0], pages[topic][1] + (topic % 2 ? 1 : -1) * ph / 2] : [pages[topic][0] + (topic < 2 ? -1 : 1) * pw / 2, pages[topic][1]])
+    for (const d of docs) line(pen, d.seat, inlet(d.topic), 0, phase(time, d.feed, d.feed + 0.5), rgba(HUE[d.topic], 0.42 * resting), 1)
+    LINKS.forEach((pair, n) => {
+      const [a, b] = ends(pair)
+      const grown = phase(time, LINK[0] + 0.7 * n, LINK[0] + 0.7 * n + 0.8)
+      const bend = 0.07 * Math.sin(0.8 * time + n)
+      const hot = n === 0 ? Math.max(lit(time, ASK + 2.2, ASK + 5.2), lit(time, NEW + 3.6, NEW + 5.4)) : 0
+      if (hot > 0) line(pen, a, b, bend, grown, rgba(MARK, 0.9 * hot), 7)
+      line(pen, a, b, bend, grown, rgba(INK, 0.62), 1.6, [5, 4])
+    })
+
+    // 원본 자료
+    for (const d of docs) {
+      const p = place(d, time)
+      const come = phase(time, d.start, d.start + 0.7)
+      const known = phase(time, d.read + 0.12, d.read + 0.4)
+      const glow = lit(time, d.read, d.read + 0.3) + lit(time, d.feed - 0.1, d.feed + 0.4) * 0.8
+      if (time >= d.read && time < d.read + 0.5) line(pen, agent, [p.x, p.y], 0, 1, rgba(MARK, 0.9 * lit(time, d.read - 0.1, d.read + 0.15)), 3)
+      doc(pen, p.x, p.y - 26 * (1 - come), p.s, p.tilt, d, come * resting, known, clamp(glow))
+    }
+
+    for (let topic = 0; topic < 4; topic++) page(pen, topic, time, view)
+
+    // 자료에서 페이지로 건너가는 글
+    for (const d of docs)
+      for (let i = 0; i < 4; i++) {
+        const t = clamp((time - d.feed - 0.06 * i) / 0.7)
+        if (t <= 0 || t >= 1) continue
+        const e = phase(t, 0, 1)
+        const to = [pages[d.topic][0] - pw / 2 + 14 + 20 * i, pages[d.topic][1] - ph / 2 + 33 + 10 * d.k]
+        pen.fillStyle = rgba(HUE[d.topic], 0.95 * (1 - phase(t, 0.85, 1)))
+        pen.fillRect(mix(d.seat[0] - 10, to[0], e), mix(d.seat[1] - 8 + 5 * i, to[1], e), 15, 2.4)
+      }
+
+    // 질문과 답. 페이지에서 링크를 따라 다른 페이지로 간다.
+    const q = time - ASK
+    const toA = reach(0)
+    const toC = reach(2)
+    const [linkA, linkC] = ends(LINKS[0])
+    spark(pen, ...toA, 0, (q - 1.1) / 0.7)
+    spark(pen, linkA, linkC, 0.02, (q - 2.2) / 0.8)
+    spark(pen, toC[1], toC[0], 0, (q - 3.4) / 0.7)
+    const s = time - SAVE
+    spark(pen, ...toA, 0, (s - 0.3) / 0.7)
+    spark(pen, ...toC, 0, (s - 0.3) / 0.7)
+
+    // 새 자료
+    const n = time - NEW
+    if (n > 0) {
+      const stop = narrow ? [175, 262] : [361, 158]
+      const a = phase(n, 0, 0.9)
+      const b = phase(n, 1.8, 2.8)
+      const x = mix(mix(extra.home[0], stop[0], a), extra.seat[0], b)
+      const y = mix(mix(extra.home[1], stop[1], a), extra.seat[1], b)
+      if (b >= 1) line(pen, extra.seat, inlet(0), 0, phase(n, 2.8, 3.2), rgba(HUE[0], 0.42), 1)
+      doc(pen, x, y, mix(1.15, narrow ? 0.9 : 0.94, b), 0.1 * (1 - b), extra, a, phase(n, 1.2, 1.5), lit(n, 1, 1.5) + lit(n, 2.7, 3.2))
+      spark(pen, extra.seat, inlet(0), 0, (n - 2.8) / 0.5)
+      spark(pen, linkA, linkC, 0.02, (n - 3.7) / 0.7)
+    }
+
+    const busy = Math.max(lit(time, READ[0], READ[1]), lit(time, ASK + 0.6, ASK + 5), lit(time, NEW + 0.9, NEW + 2))
+    robot(pen, time, busy, view)
+    bubble(pen, agent[0], agent[1] - (narrow ? 54 : 58), view.L('질문', 'Question'), lit(q, 0, 3.9))
+    bubble(pen, agent[0], agent[1] + (narrow ? 57 : 66), view.L('답', 'Answer'), lit(q, 4.2, SAVE - ASK + 0.2), [0, 2])
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 656] : [722, 470]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time, { L }) {
+      if (time < READ[0] - 0.3) return L('논문, 그림, 데이터, 메모가 흩어져 있다. 자료마다 다루는 주제가 다르다.', 'Papers, figures, data and memos lie scattered. Each deals with a different topic.')
+      if (time < GROUP[0]) return L('AI 에이전트가 자료를 하나씩 읽고 어떤 주제인지 알아낸다. 원본은 고치지 않는다.', 'An AI agent reads them one by one and works out the topic. The originals are not changed.')
+      if (time < WRITE[0]) return L('같은 주제의 자료끼리 묶는다.', 'Sources on the same topic are grouped.')
+      if (time < LINK[0] - 0.2) return L('에이전트가 주제마다 위키 페이지를 쓴다. 여러 자료에서 읽은 내용이 한 페이지에 모인다.', 'The agent writes a wiki page for each topic, bringing several sources together on one page.')
+      if (time < ASK) return L('관련 있는 페이지는 링크로 잇는다. A는 C와, C는 D와, D는 B와 이어진다.', 'Related pages are linked: A with C, C with D, D with B.')
+      if (time < SAVE) return L('질문이 오면 에이전트는 자료를 처음부터 다시 읽지 않는다. 위키의 페이지와 링크를 따라가 답한다.', 'When a question comes, the agent does not reread every source. It follows the pages and links to an answer.')
+      if (time < NEW) return L('좋은 답은 위키에 다시 적는다. 다음 질문은 여기서 시작한다.', 'A good answer is written back to the wiki. The next question starts from there.')
+      return L('새 자료가 들어오면 관련된 페이지를 함께 고친다. 자료와 질문이 쌓일수록 위키가 채워진다.', 'When a new source arrives, the related pages are updated. The wiki fills up with every source and question.')
+    },
+    alt: ({ L }) =>
+      L(
+        '흩어진 자료를 AI 에이전트가 읽어 A, B, C, D 네 주제로 묶는다. 주제마다 위키 페이지가 생기고 A와 C, C와 D, D와 B가 링크로 이어진다. 질문이 오면 에이전트가 A 페이지에서 링크를 따라 C 페이지로 가서 답하고 그 답을 위키에 적는다.',
+        'An AI agent reads scattered sources and groups them into topics A, B, C and D. Each topic gets a wiki page, and A–C, C–D and D–B are linked. Asked a question, the agent goes from page A along the link to page C, answers, and writes the answer back.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
