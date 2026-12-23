@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>논문에 없는 결정이 내 계획서의 항목이 되는 과정</title>
+</head>
+<body>
+<noscript><img src="method-to-plan.png" alt="세 논문에서 만든 method page와 그 빈칸을 채워 쓴 계획서" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 17장. 방법을 설계로 바꾸기.
+ *
+ * 같은 방법을 다룬 방법 논문, 사용 논문, 벤치마킹 논문에서 방법에 해당하는 부분이 method page 한 장으로
+ * 모인다. 세 논문을 다 옮겨도 비어 있는 항목이 남는다. 그 빈칸이 Local decisions and open questions에
+ * 질문으로 모이고, 내가 계획서에서 하나씩 정한다. 판정 기준은 결과보다 먼저 적는다. 결과가 예상과 다르면
+ * 깨진 가정을 method page의 Failure modes에 되돌려 적는다. 줄의 색은 출처 논문, 숫자는 내가 정할 것이다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const TEAL = [45, 106, 106]
+  const WHITE = [255, 255, 255]
+  const HUE = [[214, 106, 84], [92, 126, 178], [58, 142, 128]]
+  const NAME = ['A', 'B', 'C']
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.5))
+
+  // 시각(초)
+  const MOVE = [4, 5.4] // 논문이 왼쪽으로 물러나는 때
+  const PAGE = 5
+  const FLY = 6.6
+  const EVERY = 0.66
+  const EMPTY = 14.1 // 빈칸이 드러나는 때
+  const GATHER = 16.4 // 빈칸이 질문으로 모이는 때
+  const PLAN = 19.1
+  const DECIDE = 22.3
+  const STAMP = 26.4
+  const RESULT = 27.8
+  const DROP = 29 // 결과가 판정 기준에 닿는 때
+  const BACK = 30.7
+  const END = 34
+
+  // method page의 열두 항목(본문의 이름과 순서)
+  const HEADS = ['Question and purpose', 'Inputs and prerequisites', 'Assumptions', 'Experimental or analytical design', 'Controls and comparisons', 'Stepwise procedure', 'Quality control', 'Outputs and interpretation', 'Failure modes', 'Alternatives and limitations', 'Supporting papers', 'Local decisions and open questions']
+  const GAPS = [3, 4, 7] // 논문에 적혀 있지 않은 항목
+  const FAIL = 8
+  const PAPERS = 10
+  const LOCAL = 11
+  // 옮겨 가는 부분: 논문, 단, 첫 줄, 줄 수, 도착하는 항목
+  const PARTS = [
+    [0, 0, 3, 3, 0], [0, 0, 11, 3, 1], [0, 1, 9, 3, 2], [2, 0, 5, 3, 0], [0, 1, 16, 3, 5],
+    [1, 1, 4, 3, 5], [1, 1, 14, 3, 6], [2, 0, 15, 3, 6], [1, 0, 16, 2, 8], [2, 1, 15, 2, 9],
+  ].map(([paper, col, line, n, row], i, all) => ({ paper, col, line, n, row, slot: all.slice(0, i).filter((p) => p[4] === row).length, at: FLY + EVERY * i }))
+  const FIG = [[52, 24, 40, 25], [8, 60, 40, 28], [52, 50, 40, 34]] // 논문마다 그림이나 표가 놓인 자리
+  const DW = 100
+  const DH = 130
+
+  let P
+
+  function setup(view) {
+    const { narrow, L } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 664 : 496
+    // 논문의 자리: 가운데 좌표와 배율
+    const papers = narrow
+      ? [{ from: [94, 128, 1.5], to: [59, 73, 0.72] }, { from: [250, 330, 1.5], to: [175, 73, 0.72] }, { from: [94, 532, 1.5], to: [291, 73, 0.72] }]
+      : [{ from: [126, 256, 1.86], to: [68, 113, 1] }, { from: [361, 256, 1.86], to: [68, 264, 1] }, { from: [596, 256, 1.86], to: [68, 415, 1] }]
+    const page = narrow ? { x: 8, y: 148, w: 206, h: 448 } : { x: 220, y: 34, w: 236, h: 446 }
+    const plan = narrow ? { x: 224, y: 246, w: 118, h: 304 } : { x: 498, y: 34, w: 206, h: 306 }
+    const result = narrow ? { x: 224, y: 574, w: 118, h: 78 } : { x: 498, y: 374, w: 206, h: 106 }
+    const agent = narrow ? [283, 178] : [170, 252]
+
+    let y = 58
+    const rows = HEADS.map((head, i) => {
+      const at = y
+      y += i === PAPERS ? 32 : 29
+      return { head, y: at }
+    })
+    const asks = [L('몇 개를 비교할까?', 'How many comparisons?'), L('무엇을 대조군으로 둘까?', 'Which controls?'), L('얼마나 달라야 차이일까?', 'How big a difference?')]
+    const items = [
+      { head: L('가설', 'Hypothesis'), body: L('질문에 대한 예상', 'the expected answer') },
+      { head: L('경쟁 가설', 'Rival hypothesis'), body: L('같은 관측의 다른 설명', 'another explanation') },
+      { head: L('구별하는 관측', 'Key observation'), body: L('두 가설을 가르는 관측', 'tells the two apart') },
+      { head: L('대조군', 'Controls'), body: L('양성과 음성 대조군', 'positive and negative'), ask: 1 },
+      { head: L('분석', 'Analysis'), body: L('비교할 수와 기준선', 'comparisons, baseline'), ask: 0 },
+      { head: L('판정 기준', 'Decision rule'), ask: 2 },
+    ]
+    items.forEach((item, i) => {
+      item.y = (narrow ? 58 : 50) + (narrow ? 34.6 : 36) * i
+      item.at = i < 3 ? PLAN + 0.9 + 0.75 * i : DECIDE + 1.3 * (i - 3)
+      item.write = i < 3 ? item.at : item.at + 0.75
+    })
+    P = { W, H, papers, page, plan, result, agent, rows, asks, items, narrow }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha, { size = 11.5, weight = 400, align = 'left', color = INK, font = P.font, max } = {}) {
+    if (alpha <= 0) return 0
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y, max)
+    return pen.measureText(str).width
+  }
+  function box(pen, x, y, w, h, r, color) {
+    pen.fillStyle = color
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+  }
+  function sheet(pen, x, y, w, h, r = 3, blur = 13) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 3
+    box(pen, x, y, w, h, r, '#fff')
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.17)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+  function number(pen, x, y, n, alpha) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    box(pen, x - 7.5, y - 7.5, 15, 15, 7.5, rgba(MARK, 1))
+    text(pen, x, y + 4, String(n + 1), 1, { size: 11, weight: 700, align: 'center' })
+    pen.restore()
+  }
+  /** 휘어진 길 위의 점 */
+  const way = (a, c, b, t) => [0, 1].map((i) => (1 - t) ** 2 * a[i] + 2 * t * (1 - t) * c[i] + t * t * b[i])
+
+  /* ---- 논문 ---- */
+
+  const spot = (k, time) => {
+    const { from, to } = P.papers[k]
+    const e = phase(time, MOVE[0] + 0.12 * k, MOVE[1] + 0.12 * k)
+    return from.map((v, i) => mix(v, to[i], e))
+  }
+  const lineAt = (col, i) => [col ? 52 : 8, 24 + 4.4 * i]
+
+  function paper(pen, k, time, view) {
+    const come = phase(time, 0.22 * k - 0.6, 0.22 * k + 0.35)
+    if (come <= 0) return
+    const [cx, cy, s] = spot(k, time)
+    const small = phase(time, ...MOVE)
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(cx - (DW * s) / 2, cy - (DH * s) / 2 + 14 * (1 - come))
+    pen.scale(s, s)
+    sheet(pen, 0, 0, DW, DH, 1.2, 9)
+    // 방법에 해당하는 부분. 옮겨 갈 때 가장 밝다.
+    PARTS.forEach((p, i) => {
+      if (p.paper !== k) return
+      const found = phase(time, 1.3 + 0.2 * i, 1.7 + 0.2 * i)
+      const now = lit(time, p.at - 0.35, p.at + 0.25)
+      const [x, y] = lineAt(p.col, p.line)
+      pen.fillStyle = rgba(MARK, mix(0.5, 1, Math.max(now, 1 - small)))
+      pen.fillRect(x - 1.8, y - 1.9, 43.6 * found, 4.4 * p.n + 1)
+    })
+    pen.fillStyle = rgba(INK, 0.8)
+    pen.fillRect(8, 9, [58, 66, 50][k], 3.4)
+    pen.fillStyle = rgba(INK, 0.4)
+    pen.fillRect(8, 15.6, 34, 1.5)
+    const [fx, fy, fw, fh] = FIG[k]
+    for (const col of [0, 1])
+      for (let i = 0; i < 23; i++) {
+        const [x, y] = lineAt(col, i)
+        if (x === fx && y > fy - 3 && y < fy + fh + 2) continue
+        const from = PARTS.some((p) => p.paper === k && p.col === col && i >= p.line && i < p.line + p.n)
+        pen.fillStyle = from ? rgba(HUE[k], 0.95) : rgba(INK, 0.32)
+        pen.fillRect(x, y, i % 7 === 6 || i === 22 ? 24 : 40 - ((i * 7 + col * 3) % 4), 1.7)
+      }
+    pen.fillStyle = rgba(INK, 0.055)
+    pen.fillRect(fx, fy, fw, fh)
+    if (k === 0) {
+      // 방법의 단계를 그린 그림
+      pen.strokeStyle = rgba(INK, 0.5)
+      pen.lineWidth = 1
+      pen.beginPath()
+      for (let i = 0; i <= 20; i++) pen[i ? 'lineTo' : 'moveTo'](fx + 4 + 1.6 * i, fy + 21 - 16 / (1 + Math.exp(-(i - 10) / 2)))
+      pen.stroke()
+    } else if (k === 1) {
+      ;[9, 15, 12, 21].forEach((v, i) => {
+        pen.fillStyle = rgba(INK, 0.45)
+        pen.fillRect(fx + 5 + 8.4 * i, fy + 25 - v, 5, v)
+      })
+    } else {
+      for (let r = 0; r < 6; r++)
+        for (let c = 0; c < 3; c++) {
+          pen.fillStyle = rgba(INK, r ? 0.36 : 0.7)
+          pen.fillRect(fx + 3 + 12.4 * c, fy + 4 + 5.2 * r, 9, 1.7)
+        }
+    }
+    pen.restore()
+    // 이름표
+    const size = mix(14, P.narrow ? 11.5 : 12, small)
+    const label = [view.L('방법 논문', 'Method paper'), view.L('사용 논문', 'Application paper'), view.L('벤치마킹 논문', 'Benchmark paper')][k]
+    const top = cy - (DH * s) / 2 - mix(11, 7, small)
+    // 좁은 화면에서는 영어 이름을 줄인다.
+    const shown = P.narrow && small > 0.5 ? label.replace(' paper', '') : label
+    pen.font = `600 ${size}px ${P.font}`
+    const w = pen.measureText(shown).width + 20
+    const left = P.narrow || small < 1 ? mix(cx - w / 2, P.narrow ? cx - w / 2 : cx - (DW * s) / 2, small) : cx - (DW * s) / 2
+    box(pen, left, top - 11.5, 15, 15, 7.5, rgba(HUE[k], come))
+    text(pen, left + 7.5, top, NAME[k], come, { size: 11, weight: 700, align: 'center', color: WHITE })
+    text(pen, left + 20, top, shown, come, { size, weight: 600 })
+  }
+
+  /* ---- method page ---- */
+
+  const inner = () => (P.narrow ? 10 : 14)
+  /** 옮겨 온 줄이 놓이는 자리 */
+  function seat(part) {
+    const { page, rows } = P
+    const n = PARTS.filter((p) => p.row === part.row).length
+    const full = page.w - 2 * inner() - (P.narrow ? 0 : 18)
+    const w = part.row === FAIL ? full * 0.42 : n > 1 ? full * 0.47 : full * [0.7, 0.82, 0.74, 0, 0, 0, 0, 0, 0, 0.78][part.row]
+    return { x: page.x + inner() + (P.narrow ? 0 : 18) + part.slot * full * 0.51, y: page.y + rows[part.row].y + 8, w, h: 4 }
+  }
+  const askAt = (n) => [P.page.x + inner() + (P.narrow ? 0 : 18), P.page.y + P.rows[LOCAL].y + 19 + 16.5 * n]
+
+  function methodPage(pen, time, view) {
+    const come = phase(time, PAGE, PAGE + 0.8)
+    if (come <= 0) return
+    const { page, rows, narrow } = P
+    const { L } = view
+    const x = page.x + inner()
+    const left = x + (narrow ? 0 : 18)
+    text(pen, page.x, page.y - 8, 'Method page', come, { size: 13, weight: 700 })
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(0, 16 * (1 - come))
+    sheet(pen, page.x, page.y, page.w, page.h)
+    text(pen, x, page.y + 22, '#', 1, { size: 14, weight: 700, color: TEAL })
+    text(pen, x + 13, page.y + 22, L('어떤 방법', 'A method'), 1, { size: 14, weight: 700 })
+    text(pen, x, page.y + 38, 'tags: method', 1, { size: 11, font: MONO, color: TEAL })
+    rows.forEach(({ head, y }, i) => {
+      const show = phase(time, PAGE + 0.5 + 0.05 * i, PAGE + 0.9 + 0.05 * i)
+      const gap = GAPS.indexOf(i)
+      const bare = gap >= 0 ? phase(time, EMPTY + 0.45 * gap, EMPTY + 0.4 + 0.45 * gap) : 0
+      const hot = i === LOCAL ? lit(time, GATHER - 0.2, GATHER + 2) : i === FAIL ? phase(time, BACK + 0.7, BACK + 1.1) : 0
+      if (hot > 0) box(pen, page.x + 4, page.y + y - 12, page.w - 8, i === LOCAL ? 73 : 27, 3, rgba(MARK, 0.24 * hot))
+      if (!narrow) text(pen, x, page.y + y, '##', 0.55 * show, { size: 11.5, weight: 600, color: TEAL })
+      text(pen, left, page.y + y, head, show, { size: narrow ? 11 : 11.5, weight: 600 })
+      if (bare > 0) {
+        // 세 논문을 다 옮겨도 채워지지 않은 항목
+        const str = L('논문에 명시 없음', 'Not stated in the papers')
+        pen.font = `600 11px ${P.font}`
+        const w = pen.measureText(str).width
+        const strong = lit(time, EMPTY + 0.45 * gap, GATHER + 0.6 * gap + 0.6)
+        box(pen, left - 3, page.y + y + 3.6, (w + 6) * bare, 14, 2, rgba(MARK, mix(0.3, 0.9, strong)))
+        text(pen, left, page.y + y + 14.4, str, bare, { size: 11, weight: 600 })
+        number(pen, left + w + 14, page.y + y + 10.6, gap, bare)
+      }
+      if (i === PAPERS) {
+        NAME.forEach((n, k) => {
+          const first = PARTS.find((p) => p.paper === k)
+          text(pen, left + 38 * k, page.y + y + 15, `[[${n}]]`, phase(time, first.at + 0.9, first.at + 1.3), { size: 11.5, weight: 700, font: MONO, color: HUE[k] })
+        })
+      }
+    })
+    pen.restore()
+    // 옮겨 온 줄. 색은 출처 논문이다.
+    for (const part of PARTS) {
+      const done = phase(time, part.at + 0.85, part.at + 0.95)
+      if (done <= 0) continue
+      const s = seat(part)
+      const fresh = 1 - phase(time, part.at + 1.1, part.at + 1.9)
+      if (fresh > 0) box(pen, s.x - 3, s.y - 3, s.w + 6, s.h + 6, 2, rgba(MARK, 0.9 * fresh * done))
+      box(pen, s.x, s.y, s.w, s.h, 1, rgba(HUE[part.paper], 0.8 * done))
+    }
+    // 빈칸이 아래로 내려가 내가 정할 질문이 된다.
+    GAPS.forEach((row, n) => {
+      const t = clamp((time - GATHER - 0.6 * n) / 0.9)
+      if (t <= 0) return
+      const e = phase(t, 0, 1)
+      const [ax, ay] = askAt(n)
+      const from = [left + 60, page.y + rows[row].y + 14]
+      const [tx, ty] = [mix(from[0], ax, e), mix(from[1], ay, e)]
+      pen.save()
+      pen.globalAlpha = phase(t, 0, 0.25)
+      if (t < 1) box(pen, tx - 4, ty - 12, 158, 17, 4, rgba(MARK, 0.95 * (1 - phase(t, 0.8, 1))))
+      number(pen, tx + 7, ty - 3.8, n, 1)
+      text(pen, tx + 20, ty, P.asks[n], 1, { size: 11.5, weight: 600 })
+      pen.restore()
+    })
+    // 결과에서 알게 된 깨진 가정
+    const broke = phase(time, BACK + 1, BACK + 1.6)
+    if (broke > 0) {
+      const y = page.y + rows[FAIL].y
+      const str = L('+ 깨진 가정', '+ broken assumption')
+      const bx = left + (page.w - 2 * inner() - (narrow ? 0 : 18)) * 0.42 + 8
+      pen.font = `600 11px ${P.font}`
+      const w = Math.min(pen.measureText(str).width, page.x + page.w - 6 - bx)
+      box(pen, bx - 3, y + 3.4, (w + 6) * broke, 14, 2, rgba(MARK, 0.95))
+      text(pen, bx, y + 14.2, str, broke, { size: 11, weight: 600, max: w })
+    }
+  }
+
+  /** 논문에서 method page로 건너가는 글 */
+  function flights(pen, time) {
+    for (const part of PARTS) {
+      const t = clamp((time - part.at) / 0.9)
+      if (t <= 0 || t >= 1) continue
+      const e = phase(t, 0, 1)
+      const [cx, cy, s] = spot(part.paper, time)
+      const [lx, ly] = lineAt(part.col, part.line)
+      const a = [cx + (lx - DW / 2) * s, cy + (ly - DH / 2) * s]
+      const b = seat(part)
+      const c = P.narrow ? [mix(a[0], b.x, 0.5), 140] : [P.agent[0] - 10, mix(P.agent[1], (a[1] + b.y) / 2, 0.4)]
+      const [x, y] = way(a, c, [b.x, b.y], e)
+      const w = mix(40 * s, b.w, e)
+      const step = 4.4 * s * (1 - phase(e, 0.55, 1))
+      const h = mix(1.7 * s, b.h, e)
+      box(pen, x - 3, y - 3, w + 6, step * (part.n - 1) + h + 6, 2, rgba(MARK, 0.92))
+      for (let i = 0; i < part.n; i++) box(pen, x, y + step * i, w * (i === part.n - 1 ? mix(0.8, 1, e) : 1), h, 1, rgba(HUE[part.paper], 1))
+    }
+  }
+
+  /* ---- 에이전트와 나 ---- */
+
+  function robot(pen, time, busy, view) {
+    const [x, y] = P.agent
+    const come = phase(time, PAGE + 0.4, PAGE + 1.1)
+    if (come <= 0) return
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(x, y + 1.5 * Math.sin(1.7 * time))
+    pen.scale(0.7 + 0.3 * come, 0.7 + 0.3 * come)
+    if (busy > 0) {
+      pen.fillStyle = rgba(MARK, 0.42 * busy)
+      pen.beginPath()
+      pen.arc(0, 0, 37 + 2 * Math.sin(5 * time), 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.moveTo(0, -20)
+    pen.lineTo(0, -27)
+    pen.stroke()
+    pen.fillStyle = rgba(TEAL, 1)
+    pen.beginPath()
+    pen.arc(0, -29, 3, 0, Math.PI * 2)
+    pen.fill()
+    box(pen, -25, -20, 50, 38, 10, rgba(TEAL, 1))
+    box(pen, -19, -13, 38, 22, 7, '#fff')
+    const blink = Math.sin(time * 1.9) > 0.985 ? 0.15 : 1
+    pen.fillStyle = rgba(INK, 1)
+    for (const ex of [-8, 8]) {
+      pen.beginPath()
+      pen.ellipse(ex, -2, 2.7, 3.6 * blink, 0, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.restore()
+    text(pen, x, y + 34, view.L('AI 에이전트', 'AI agent'), 0.92 * come, { size: 12, weight: 600, align: 'center' })
+  }
+
+  /** 글을 쓰는 연필. 끝이 (x, y)에 닿는다 */
+  function pencil(pen, x, y, alpha, view) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.translate(x, y)
+    pen.rotate(-0.72)
+    pen.beginPath()
+    pen.moveTo(0, 0)
+    pen.lineTo(9, -4)
+    pen.lineTo(9, 4)
+    pen.closePath()
+    pen.fillStyle = '#f0d9b5'
+    pen.fill()
+    pen.beginPath()
+    pen.moveTo(0, 0)
+    pen.lineTo(3.6, -1.6)
+    pen.lineTo(3.6, 1.6)
+    pen.closePath()
+    pen.fillStyle = rgba(INK, 1)
+    pen.fill()
+    box(pen, 9, -4, 29, 8, 0, rgba(DEEP, 1))
+    box(pen, 9, -1.3, 29, 2.6, 0, rgba(MARK, 1))
+    box(pen, 38, -4, 6, 8, 1.5, rgba(HUE[0], 1))
+    pen.restore()
+    const str = view.L('나', 'Me')
+    const w = view.L(22, 28)
+    pen.save()
+    pen.globalAlpha = alpha
+    box(pen, x + 34 - w / 2, y - 49, w, 18, 9, rgba(INK, 1))
+    text(pen, x + 34, y - 35.8, str, 1, { size: 12, weight: 600, align: 'center', color: WHITE })
+    pen.restore()
+  }
+
+  /* ---- 계획서 ---- */
+
+  const scaleBox = () => {
+    const { plan, items } = P
+    return { x: plan.x + inner(), y: plan.y + items[5].y + 9, w: plan.w - 2 * inner(), h: 11 }
+  }
+  const FALL = 0.17 // 결과가 떨어지는 자리(기각 구간)
+
+  function myPlan(pen, time, view) {
+    const come = phase(time, PLAN, PLAN + 0.8)
+    if (come <= 0) return
+    const { plan, items, narrow } = P
+    const { L } = view
+    const x = plan.x + inner()
+    text(pen, plan.x, plan.y - 8, L('내 계획서', 'My plan'), come, { size: 13, weight: 700 })
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(0, 16 * (1 - come))
+    sheet(pen, plan.x, plan.y, plan.w, plan.h)
+    text(pen, x, plan.y + 22, '#', 1, { size: 14, weight: 700, color: TEAL })
+    text(pen, x + 13, plan.y + 22, L('나의 질문', 'My question'), 1, { size: 14, weight: 700 })
+    for (const item of items) {
+      const y = plan.y + item.y
+      const mine = item.ask !== undefined
+      const w = text(pen, x, y, item.head, 1, { size: 12, weight: 600 })
+      if (mine) {
+        const here = phase(time, item.at + 0.65, item.at + 0.75)
+        // 아직 정하지 않은 자리
+        const open = 1 - phase(time, item.write, item.write + 0.3)
+        pen.strokeStyle = rgba(INK, 0.38 * open)
+        pen.lineWidth = 1
+        pen.setLineDash([3, 3])
+        pen.strokeRect(x, y + 5, plan.w - 2 * inner(), 13)
+        pen.setLineDash([])
+        number(pen, x + w + 13, y - 4, item.ask, here)
+      }
+      const go = phase(time, item.write, item.write + 0.55)
+      if (item.body && go > 0) {
+        pen.save()
+        pen.beginPath()
+        pen.rect(x - 2, y + 2, (plan.w - 2 * inner() + 4) * go, 18)
+        pen.clip()
+        if (mine) box(pen, x - 2, y + 3.8, plan.w - 2 * inner() + 4, 15, 2, rgba(MARK, 0.55 * (1 - phase(time, item.write + 0.9, item.write + 1.8)) + 0.22))
+        text(pen, x, y + 15, item.body, 0.95, { size: 11.5, max: plan.w - 2 * inner() })
+        pen.restore()
+      }
+    }
+    // 판정 기준: 기각, 애매, 지지의 구간
+    const rule = items[5]
+    const go = phase(time, rule.write, rule.write + 0.8)
+    const s = scaleBox()
+    if (go > 0) {
+      const zones = [[0, 0.36, HUE[0]], [0.36, 0.64, MARK], [0.64, 1, HUE[2]]]
+      zones.forEach(([a, b, color]) => {
+        const w = Math.max(0, Math.min(go, b) - a) * s.w
+        if (w > 0) box(pen, s.x + a * s.w + 0.7, s.y, Math.max(0, w - 1.4), s.h, 1.5, rgba(color, 0.78))
+      })
+      const names = [L('기각', 'Reject'), L('애매', narrow ? '?' : 'Unclear'), L('지지', 'Support')]
+      const fade = phase(time, rule.write + 0.4, rule.write + 1)
+      text(pen, s.x + 0.5, s.y + 25, names[0], fade, { size: 11, weight: 600 })
+      text(pen, s.x + 0.5 * s.w, s.y + 25, names[1], fade, { size: 11, weight: 600, align: 'center' })
+      text(pen, s.x + s.w, s.y + 25, names[2], fade, { size: 11, weight: 600, align: 'right' })
+    }
+    // 실행을 시작한 날짜를 적어 고정한다.
+    const stamp = phase(time, STAMP, STAMP + 0.35)
+    const by = plan.y + rule.y + (narrow ? 53 : 56)
+    if (stamp > 0) {
+      const str = L('실행 시작일', 'Start date')
+      pen.save()
+      pen.globalAlpha *= stamp
+      pen.font = `600 11px ${P.font}`
+      const w = pen.measureText(str).width + 27
+      pen.translate(x + w / 2, by + 2)
+      pen.scale(mix(1.7, 1, stamp), mix(1.7, 1, stamp))
+      pen.strokeStyle = rgba(TEAL, 1)
+      pen.lineWidth = 1.3
+      pen.beginPath()
+      pen.roundRect(-w / 2, -10, w, 18, 4)
+      pen.stroke()
+      // 자물쇠
+      pen.beginPath()
+      pen.arc(-w / 2 + 11, -2.6, 2.7, Math.PI, 0)
+      pen.stroke()
+      box(pen, -w / 2 + 6.6, -2.4, 8.8, 6.6, 1.2, rgba(TEAL, 1))
+      text(pen, -w / 2 + 20, 3, str, 1, { size: 11, weight: 600, color: TEAL })
+      pen.restore()
+    }
+    text(pen, narrow ? x : plan.x + plan.w - inner(), narrow ? plan.y + 37 : by + 5, '[[method]]', phase(time, PLAN + 0.5, PLAN + 1), { size: 11, weight: 700, font: MONO, color: TEAL, align: narrow ? 'left' : 'right' })
+    pen.restore()
+
+    // 질문이 계획서의 빈자리로 건너간다.
+    for (const item of items) {
+      if (item.ask === undefined) continue
+      const t = clamp((time - item.at) / 0.75)
+      if (t <= 0 || t >= 1) continue
+      const [ax, ay] = askAt(item.ask)
+      const [qx, ty] = way([ax, ay], [plan.x - 20, ay - 10], [x, plan.y + item.y + 15], phase(t, 0, 1))
+      pen.font = `600 11.5px ${P.font}`
+      const w = 24 + pen.measureText(P.asks[item.ask]).width
+      const tx = Math.min(qx, P.W - w - 4)
+      pen.save()
+      pen.globalAlpha = 1 - phase(t, 0.85, 1)
+      box(pen, tx - 4, ty - 12, w + 4, 17, 4, rgba(MARK, 1))
+      text(pen, tx + 3, ty, String(item.ask + 1), 1, { size: 11, weight: 700 })
+      text(pen, tx + 16, ty, P.asks[item.ask], 1, { size: 11.5, weight: 600 })
+      pen.restore()
+    }
+
+    // 연필은 쓰고 있는 줄의 끝을 따라간다.
+    const last = [...items].reverse().find((i) => time >= i.write - 0.3) || items[0]
+    const move = phase(time, last.write, last.write + (last.body ? 0.55 : 0.8))
+    const before = items[items.indexOf(last) - 1]
+    const slide = before ? phase(time, last.write - 0.3, last.write) : 1
+    const endX = (i) => x + (i.body ? 0.62 * (plan.w - 2 * inner()) : s.w)
+    const px = mix(before ? endX(before) : x, mix(x, endX(last), move), slide)
+    const py = plan.y + mix(before ? before.y : last.y, last.y, slide) + 14
+    pencil(pen, Math.min(px, P.W - 52), py, phase(time, PLAN + 0.5, PLAN + 0.9) * (1 - phase(time, STAMP + 0.5, STAMP + 0.9)), view)
+  }
+
+  /* ---- 결과 ---- */
+
+  function outcome(pen, time, view) {
+    const come = phase(time, RESULT, RESULT + 0.8)
+    if (come <= 0) return
+    const { result: r, narrow } = P
+    const { L } = view
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(0, 26 * (1 - come))
+    text(pen, r.x, r.y - 8, L('결과', 'Result'), 1, { size: 13, weight: 700 })
+    sheet(pen, r.x, r.y, r.w, r.h)
+    const base = r.y + r.h - 12
+    pen.fillStyle = rgba(INK, 0.6)
+    pen.fillRect(r.x + 14, base, r.w - 28, 1)
+    const bars = narrow ? [38, 42] : [54, 60]
+    bars.forEach((v, i) => {
+      const w = narrow ? 24 : 38
+      const bx = r.x + r.w * (i ? 0.66 : 0.34) - w / 2
+      box(pen, bx, base - v * come, w, v * come, [2, 2, 0, 0], i ? rgba(TEAL, 0.8) : rgba(INK, 0.34))
+      pen.fillStyle = rgba(INK, 0.8)
+      pen.fillRect(bx + w / 2 - 0.6, base - v * come - 8, 1.2, 16)
+      pen.fillRect(bx + w / 2 - 4, base - v * come - 8, 8, 1.2)
+      pen.fillRect(bx + w / 2 - 4, base - v * come + 8, 8, 1.2)
+    })
+    pen.restore()
+  }
+
+  function verdict(pen, time) {
+    const { result: r, plan, page, rows, narrow } = P
+    const top = r.y + r.h - 12 - (narrow ? 42 : 60)
+
+    // 두 막대의 차이가 미리 적어 둔 기준 위에 놓인다.
+    const s = scaleBox()
+    const t = phase(time, DROP, DROP + 1)
+    const to = [s.x + FALL * s.w, s.y + s.h / 2]
+    if (time > DROP) {
+      const [mx, my] = way([r.x + r.w * 0.66, top], [r.x + r.w * 0.5, r.y - 60], to, t)
+      const pulse = lit(time, DROP + 0.9, DROP + 1.9)
+      pen.fillStyle = rgba(MARK, 0.5 * Math.max(pulse, 1 - t))
+      pen.beginPath()
+      pen.arc(mx, my, 13, 0, Math.PI * 2)
+      pen.fill()
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = rgba(INK, 1)
+      pen.lineWidth = 2.4
+      pen.beginPath()
+      pen.arc(mx, my, 6, 0, Math.PI * 2)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 깨진 가정을 method page로 되돌린다.
+    const grown = phase(time, BACK, BACK + 0.9)
+    if (grown > 0) {
+      const a = [plan.x, s.y + s.h / 2]
+      const b = [page.x + page.w, page.y + rows[FAIL].y + 3]
+      pen.strokeStyle = rgba(DEEP, 1)
+      pen.lineWidth = 2
+      pen.beginPath()
+      const m = (a[0] + b[0]) / 2
+      for (let i = 0; i <= 30; i++) {
+        const u = (grown * i) / 30
+        const at = [a, [m, a[1]], [m, b[1]], b]
+        const p = [0, 1].map((k) => (1 - u) ** 3 * at[0][k] + 3 * u * (1 - u) ** 2 * at[1][k] + 3 * u * u * (1 - u) * at[2][k] + u ** 3 * at[3][k])
+        pen[i ? 'lineTo' : 'moveTo'](...p)
+      }
+      pen.stroke()
+      for (const [[x, y], on] of [[a, 1], [b, phase(grown, 0.9, 1)]]) {
+        pen.fillStyle = rgba(DEEP, on)
+        pen.beginPath()
+        pen.arc(x, y, 3.4, 0, Math.PI * 2)
+        pen.fill()
+      }
+    }
+  }
+
+  function paint(pen, time, view) {
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, P.W, P.H)
+    for (let k = 0; k < 3; k++) paper(pen, k, time, view)
+    methodPage(pen, time, view)
+    robot(pen, time, lit(time, FLY - 0.3, EMPTY - 0.6), view)
+    flights(pen, time)
+    outcome(pen, time, view)
+    myPlan(pen, time, view)
+    verdict(pen, time)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 664] : [722, 496]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time, { L }) {
+      if (time < MOVE[0] + 0.6) return L('같은 방법을 다룬 논문 세 편이다. 방법에 해당하는 내용은 본문과 그림 설명 여기저기에 흩어져 있다.', 'Three papers deal with the same method. What they say about it is scattered through the text and figure legends.')
+      if (time < EMPTY - 0.2) return L('AI 에이전트가 그 부분을 모아 method page의 항목에 옮긴다. 줄의 색은 어느 논문에서 왔는지를 나타낸다.', 'An AI agent moves those parts into the sections of one method page. The color of a line shows its paper.')
+      if (time < GATHER - 0.1) return L('세 논문을 다 옮겨도 비는 항목이 있다. 지어내지 않고 논문에 없다고 적는다.', 'Some sections stay empty after all three papers. They are marked as not stated, not filled with guesses.')
+      if (time < PLAN - 0.1) return L('이 빈칸이 곧 내가 정해야 할 것의 목록이다.', 'These gaps are the list of what I have to decide.')
+      if (time < STAMP - 0.2) return L('내 계획서에서 하나씩 정한다. 어떤 결과를 지지나 기각으로 볼지도 지금 적는다.', 'I settle them one by one in my plan, including which results will count as support or rejection.')
+      if (time < DROP - 0.1) return L('실행을 시작한 날짜를 적어 기준을 고정한다. 결과는 그 뒤에 나온다.', 'The start date fixes the decision rule. The result comes only after that.')
+      if (time < BACK - 0.1) return L('결과를 미리 적어 둔 기준에 대어 본다. 기준은 결과를 따라 움직이지 않는다.', 'The result is held against the rule written beforehand. The rule does not move to fit it.')
+      return L('예상과 다르면 어떤 가정이 깨졌는지 method page에 되돌려 적는다. 다음 계획은 여기서 시작한다.', 'If it differs from what was expected, the broken assumption goes back to the method page. The next plan starts there.')
+    },
+    alt: ({ L }) =>
+      L(
+        '방법 논문, 사용 논문, 벤치마킹 논문에서 방법에 해당하는 부분이 method page 한 장에 모인다. 논문에 적혀 있지 않은 세 항목은 내가 정할 질문으로 모이고, 내 계획서의 대조군, 분석, 판정 기준이 된다. 결과는 먼저 적어 둔 판정 기준으로 판정하고, 깨진 가정을 method page의 Failure modes에 되돌려 적는다.',
+        'Parts about a method in a method paper, an application paper and a benchmark paper are gathered on one method page. Three sections the papers do not state become questions for me to decide, and then the controls, analysis and decision rule of my plan. The result is judged by the rule written beforehand, and the broken assumption is written back under Failure modes.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>

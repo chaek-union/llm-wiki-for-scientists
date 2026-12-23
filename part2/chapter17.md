@@ -65,6 +65,14 @@ Local decisions and open questions
 1. 검증한 표를 앞의 method page 구조로 옮긴다
 2. 논문에 없어서 자기가 정해야 하는 항목을 Local decisions and open questions에 모은다
 
+<iframe src="../assets/animations/method-to-plan.html" title="논문에 없는 항목이 내 계획서에서 정할 것이 되는 과정을 보여 주는 애니메이션" loading="lazy" style="display:block;width:100%;height:572px;margin:1.5em 0 1em;border:0">
+
+![세 논문에서 만든 method page와 그 빈칸을 채워 쓴 계획서](../assets/animations/method-to-plan.png)
+
+</iframe>
+
+*세 논문에서 방법에 해당하는 부분이 method page 한 장에 모인다. 줄의 색은 출처 논문이고 숫자는 논문에 없어서 내가 정해야 하는 항목이다. 정한 내용은 계획서에 적고 판정 기준은 결과가 나오기 전에 고정한다. 결과에서 알게 된 깨진 가정은 Failure modes로 돌아온다.*
+
 모든 방법에 method page를 만들 필요는 없다. 한 번 쓰고 말 방법, 이미 표준이 되어 매뉴얼이 있는 방법, 자기 연구에서 결정할 것이 거의 없는 방법은 evidence note의 링크만으로 충분하다. Method page를 만들 값어치가 있는 것은 앞으로 여러 번 쓸 방법, 구현이 논문마다 갈리는 방법, 그리고 실패했을 때 원인을 찾기 어려운 방법이다. 판단이 서지 않으면 같은 방법을 두 번째로 쓰게 될 때 만든다. 두 번째로 쓰는 시점에는 첫 번째에서 무엇이 문제였는지 알고 있으므로 실패 방식 항목이 실제 내용으로 채워진다. 근거로 삼은 연구용 위키는 2026년 8월 기준으로 evidence note 15,995건을 50개 카테고리로 나누어 두고 있는데 방법 문서는 노트와 같은 폴더에 섞이지 않고 개념을 담는 `wiki/concepts/`에 놓인다. Evidence note는 한 편의 논문을 가리키고 method page는 여러 논문을 함께 다루기 때문이다. 노트의 항목 이름은 4장에서 정한 그대로 쓰고 method page는 여러 노트에서 방법에 해당하는 부분만 모아 재구성한 문서다. 출처가 된 논문들은 Supporting papers에 모두 적어 어느 문장이 어느 논문에서 왔는지 되짚을 수 있게 한다.
 
 # 실험 설계의 큰 그림
