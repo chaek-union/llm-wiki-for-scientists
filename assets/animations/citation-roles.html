@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>참고문헌이 하는 일에 따라 갈라지는 과정</title>
+</head>
+<body>
+<noscript><img src="citation-roles.png" alt="논문의 참고문헌을 기능별로 나눈 표와 자료의 출처만 남은 목록" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 10장. 인용이 맡는 기능과 intellectual core, provenance tail의 분리.
+ *
+ * 왼쪽은 논문의 본문, 가운데는 같은 논문의 참고문헌 목록이다. 본문에서 번호가 붙은 문장을 하나씩
+ * 읽어 그 인용이 하는 일을 정하고, 참고문헌에서 그 줄을 뽑아 기능 아래에 옮긴다. 같은 번호가 다시
+ * 나오면 새로 세지 않고 나온 자리만 더 적는다. Methods까지 읽으면 목록에는 자료와 도구의 출처만 남는다.
+ * 논문은 예시다. 12건과 28건의 비율은 본문의 Geneformer(46건과 약 110건)에 맞추었다.
+ * 노란색은 지금 읽는 부분, 청록은 논지를 움직이는 인용이다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const TEAL = [45, 106, 106]
+  const GREY = [112, 126, 130]
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const SERIF = "Georgia, 'Times New Roman', serif"
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i)
+
+  const FN = [
+    ['Motivation / inspiration', [1, 2, 3]],
+    ['Method and engineering lineage', [4, 5]],
+    ['Core benchmarking', [6, 7]],
+    ['Label / supervision set', [8, 9]],
+    ['Background biology', [10, 11]],
+    ['Interpretation frame', [12]],
+    ['Dataset / material provenance', range(13, 35)],
+    ['Tools and resources', range(36, 40)],
+  ]
+  const CORE = 12
+  const ALL = 40
+
+  // 본문을 읽는 순서. key는 본문의 줄, refs는 그 문장의 인용, again은 이미 옮긴 인용이 다시 나온 때
+  const STEPS = [
+    { key: 'i1', sec: 'Introduction', fn: 0, refs: [1, 2], dur: 3.4, say: ['이 발상에서 연구를 시작했다', 'The work began with this idea'] },
+    { key: 'i2', sec: 'Introduction', fn: 0, refs: [3], dur: 2.5, say: ['기존 방법에는 이런 한계가 있다', 'The existing method has this limit'] },
+    { key: 'i3', sec: 'Introduction', fn: 1, refs: [4, 5], dur: 2.5, say: ['모델의 구조는 여기서 가져왔다', 'The architecture comes from here'] },
+    { key: 'r1', sec: 'Results', fn: 2, refs: [6, 7], dur: 2.5, say: ['이 방법들과 점수를 비교했다', 'We compared scores with these methods'] },
+    { key: 'r2', sec: 'Results', again: 3, refs: [3], dur: 3.1, say: ['한계가 있던 방법보다 점수가 높았다', 'It scored higher than the method with that limit'] },
+    { key: 'r3', sec: 'Results', fn: 3, refs: [8, 9], dur: 2.4, say: ['정답 표지는 이 자료에서 가져왔다', 'The labels were taken from these data'] },
+    { key: 'd1', sec: 'Discussion', fn: 4, refs: [10, 11], dur: 2.4, say: ['알려진 생물학으로 결과를 설명한다', 'Known biology explains the result'] },
+    { key: 'd2', sec: 'Discussion', fn: 5, refs: [12], dur: 2.3, say: ['다른 분야에도 같은 현상이 있다', 'The same pattern appears in another field'] },
+    { key: 'd3', sec: 'Discussion', again: 3, refs: [3], dur: 3.3, say: ['이 결과를 그 논문의 틀로 해석한다', "The result is interpreted in that paper's terms"] },
+    { key: 'm1', sec: 'Methods', fn: 6, refs: range(13, 35), dur: 2.8, say: ['학습 자료는 여기에서 모았다', 'The training data were collected from these'] },
+    { key: 'm2', sec: 'Methods', fn: 7, refs: range(36, 40), dur: 2.2, say: ['분석에는 이 도구를 썼다', 'These tools were used in the analysis'] },
+  ]
+  let clock = 2.4
+  for (const s of STEPS) {
+    s.at = clock
+    clock += s.dur
+  }
+  const SPLIT = clock // 두 묶음의 이름과 수가 나타나는 때
+  const END = SPLIT + 3.4
+
+  // 인용마다 옮겨 가는 때
+  const MOVE = {}
+  for (const s of STEPS) if (s.fn !== undefined) s.refs.forEach((n, i) => (MOVE[n] = s.at + (n > CORE ? 1 + 0.035 * i : 1.25 + 0.3 * i + (s.key === 'i1' ? 0.7 : 0))))
+  const LONG = [0.92, 0.7, 1, 0.8, 0.96, 0.62, 0.88, 0.75]
+
+  let P
+
+  function setup(view) {
+    const { narrow } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 668 : 470
+    const body = narrow ? { x: 8, y: 28, w: 160, h: 274 } : { x: 12, y: 34, w: 204, h: 424 }
+    const list = narrow ? { x: 176, y: 28, w: 166, h: 274 } : { x: 222, y: 34, w: 176, h: 424 }
+    const core = narrow ? { x: 8, y: 334, w: 334, h: 326 } : { x: 414, y: 34, w: 296, h: 424 }
+
+    // 참고문헌 목록의 자리와, 꼬리로 다시 모인 자리
+    const gap = narrow ? 12 : 17.8
+    const top = narrow ? 34 : 50
+    const col = (list.w - 18) / 2
+    const spot = {}
+    const tail = {}
+    for (let n = 1; n <= ALL; n++) spot[n] = [list.x + 10 + col * Math.floor((n - 1) / 20), list.y + top + gap * ((n - 1) % 20)]
+    const heads = []
+    let y = list.y + (narrow ? 37 : 50)
+    for (const f of [6, 7]) {
+      const lines = narrow && f === 6 ? ['Dataset /', 'material provenance'] : [FN[f][0]]
+      heads.push({ f, lines, y })
+      y += 13 * (lines.length - 1) + (narrow ? 14 : 19)
+      const rows = Math.ceil(FN[f][1].length / 2)
+      FN[f][1].forEach((n, i) => (tail[n] = [list.x + 10 + col * Math.floor(i / rows), y + gap * (i % rows)]))
+      y += gap * (rows - 1) + (narrow ? 18 : 30)
+    }
+
+    // 기능별 표
+    const line = narrow ? 15.4 : 18.6
+    const room = narrow ? 7.5 : 13
+    const groups = []
+    const seat = {}
+    y = core.y + (narrow ? 19 : 24)
+    for (let f = 0; f < 6; f++) {
+      groups.push({ f, y })
+      for (const n of FN[f][1]) seat[n] = [core.x + 14, (y += line)]
+      y += line + room
+    }
+
+    // 본문. 숫자는 글줄의 길이, 문자열은 인용 번호다.
+    const many = narrow
+      ? [['13–16', '17–20'], ['21–24', '25–28'], ['29–32', '33–35']]
+      : [0, 1, 2, 3, 4, 5, 6, 7].map((r) => range(13 + 3 * r, Math.min(35, 15 + 3 * r)).map(String))
+    const text = [
+      ['Introduction', [['', [1]], ['i1', [0.4, '1', 0.28, '2']], ['i2', [0.7, '3']], ['i3', [0.25, '4', 0.4, '5']], ...(narrow ? [] : [['', [0.55]]])]],
+      ['Results', [['', [1]], ['r1', [0.3, '6', 0.38, '7']], ['r2', [0.72, '3']], ...(narrow ? [] : [['figure']]), ['r3', [0.42, '8', 0.25, '9']]]],
+      ['Discussion', [['d1', [0.28, '10', 0.32, '11']], ['d2', [0.6, '12']], ['d3', [0.7, '3']]]],
+      ['Methods', [...many.map((r) => ['m1', r.flatMap((c) => [narrow ? 0.18 : 0.14, c])]), ...(narrow ? [['m2', [0.18, '36–38', 0.18, '39–40']]] : [['m2', [0.14, '36', 0.14, '37', 0.14, '38']], ['m2', [0.14, '39', 0.14, '40', 0.12]]])]],
+    ]
+    const step = narrow ? 11.6 : 12
+    const lines = []
+    const titles = []
+    y = body.y + (narrow ? 38 : 47)
+    for (const [name, rows] of text) {
+      titles.push({ name, y })
+      y += narrow ? 12 : 13
+      for (const [key, parts] of rows) {
+        if (key === 'figure') {
+          lines.push({ figure: true, y: y - 6 })
+          y += 35
+          continue
+        }
+        lines.push({ key, parts, y })
+        y += step
+      }
+      y += narrow ? 5 : 10
+    }
+    P = { W, H, narrow, body, list, core, spot, tail, heads, seat, groups, lines, titles, step, col, font: view.font }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha, { size = 12, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return 0
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    return pen.measureText(str).width
+  }
+  function sheet(pen, { x, y, w, h }, r = 2, blur = 14) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 3
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.17)'
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+  const lit = (time, from, to) => phase(time, from, from + 0.25) * (1 - phase(time, to, to + 0.4))
+  function marker(pen, x, y, w, h, go, alpha) {
+    if (go <= 0 || alpha <= 0) return
+    pen.fillStyle = rgba(MARK, alpha)
+    pen.fillRect(x, y, w * go, h)
+  }
+
+  /* ---- 논문의 본문 ---- */
+
+  /** 번호가 분류된 정도. 한 번 정하면 그 번호는 어디에서나 같은 색이 된다. */
+  const sorted = (label, time) => {
+    const n = parseInt(label, 10)
+    return phase(time, MOVE[n] + 0.1, MOVE[n] + 0.6)
+  }
+
+  function drawBody(pen, time) {
+    const { body: b, lines, titles, narrow } = P
+    sheet(pen, b)
+    const left = b.x + (narrow ? 9 : 14)
+    const wide = b.w - (narrow ? 18 : 28)
+    text(pen, left, b.y + (narrow ? 18 : 25), 'Title of the paper', 1, { size: narrow ? 13 : 15.5, weight: 700, font: SERIF })
+    for (const t of titles) text(pen, left, t.y, t.name, 1, { size: narrow ? 11 : 11.5, weight: 700, font: SERIF })
+    const spots = {}
+    for (const l of lines) {
+      if (l.figure) {
+        pen.fillStyle = '#eef2f2'
+        pen.fillRect(left, l.y, wide, 28)
+        ;[9, 15, 12, 20, 23].forEach((v, i) => {
+          pen.fillStyle = rgba(INK, 0.32)
+          pen.fillRect(left + 34 + 24 * i, l.y + 25 - v, 13, v)
+        })
+        pen.fillStyle = rgba(INK, 0.45)
+        pen.fillRect(left + 22, l.y + 25, wide - 44, 0.8)
+        continue
+      }
+      const s = STEPS.find((q) => q.key === l.key)
+      if (s) {
+        const own = lines.filter((q) => q.key === l.key)
+        const i = own.indexOf(l)
+        marker(pen, left - 3, l.y - 7, wide + 6, P.step - 0.6, phase(time, s.at + 0.06 * i, s.at + 0.35 + 0.06 * i), 0.8 * (1 - phase(time, s.at + s.dur - 0.25, s.at + s.dur + 0.1)))
+        if (!spots[l.key]) spots[l.key] = { top: l.y, bottom: l.y }
+        spots[l.key].bottom = l.y
+      }
+      let x = left
+      for (const part of l.parts) {
+        if (typeof part === 'number') {
+          const w = Math.min(wide * part, left + wide - x)
+          pen.fillStyle = rgba(INK, 0.3)
+          pen.fillRect(x, l.y - 3, w, 2.5)
+          x += w + 3
+        } else {
+          const done = sorted(part, time)
+          const kind = parseInt(part, 10) > CORE ? GREY : TEAL
+          x += text(pen, x, l.y + 2.2, `[${part}]`, 1, { size: 11, weight: done > 0.5 ? 600 : 400, color: blend(INK, kind, done) }) + 3
+        }
+      }
+    }
+    return spots
+  }
+
+  /** 지금 읽는 문장을 크게 보여 준다. 돌려주는 값은 그 상자의 자리다. */
+  function drawSentence(pen, time, spots, view) {
+    const s = STEPS.find((q) => time >= q.at && time < q.at + q.dur)
+    if (!s) return null
+    const go = phase(time, s.at + 0.2, s.at + 0.6) * (1 - phase(time, s.at + s.dur - 0.3, s.at + s.dur))
+    if (go <= 0) return null
+    const { body: b, narrow } = P
+    const size = narrow ? 12.5 : 14
+    const lead = size * 1.42
+    const pad = narrow ? 8 : 11
+    const w = b.w + (narrow ? 0 : 2)
+    pen.font = `600 ${size}px ${P.font}`
+    const cite = s.refs.length > 2 ? `[${s.refs[0]}–${s.refs.at(-1)}]` : s.refs.map((n) => `[${n}]`).join('')
+    const rows = ['']
+    for (const word of [...view.L(...s.say).split(' '), cite]) {
+      const next = rows.at(-1) ? `${rows.at(-1)} ${word}` : word
+      if (pen.measureText(next).width > w - 2 * pad) rows.push(word)
+      else rows[rows.length - 1] = next
+    }
+    const h = rows.length * lead + (narrow ? 11 : 15)
+    const seen = spots[s.key]
+    const x = b.x + (b.w - w) / 2
+    const y = Math.min(seen.bottom + 9, b.y + b.h - h + 4)
+    const above = seen.bottom + 9 > y ? seen.top - h - 11 : y
+    pen.save()
+    pen.globalAlpha = go
+    pen.translate(x + w / 2, above + (above < seen.top ? h : 0))
+    pen.scale(0.86 + 0.14 * go, 0.86 + 0.14 * go)
+    pen.translate(-w / 2, above < seen.top ? -h : 0)
+    pen.shadowColor = 'rgba(28,52,56,0.3)'
+    pen.shadowBlur = 14
+    pen.shadowOffsetY = 4
+    pen.fillStyle = rgba(INK, 1)
+    pen.beginPath()
+    pen.roundRect(0, 0, w, h, 6)
+    pen.fill()
+    pen.shadowColor = 'transparent'
+    // 문장이 나온 줄을 가리키는 꼭지
+    pen.beginPath()
+    const tip = above < seen.top ? [h - 1, h + 7] : [1, -7]
+    pen.moveTo(18, tip[0])
+    pen.lineTo(25, tip[1])
+    pen.lineTo(32, tip[0])
+    pen.fill()
+    rows.forEach((row, i) => {
+      const ty = (narrow ? 5 : 7) + lead * (i + 0.74)
+      const cut = i === rows.length - 1 ? row.lastIndexOf(cite) : row.length
+      const used = text(pen, pad, ty, row.slice(0, cut), 1, { size, weight: 600, color: [255, 255, 255] })
+      if (cut < row.length) text(pen, pad + used, ty, cite, 1, { size, weight: 600, color: MARK })
+    })
+    pen.restore()
+    return { s, x: x + w, y: above + h - (narrow ? 13 : 17), go }
+  }
+
+  /* ---- 참고문헌 한 줄 ---- */
+
+  function row(pen, x, y, n, w, color, { lift = 0, light = 0, alpha = 1 } = {}) {
+    pen.save()
+    pen.globalAlpha *= alpha
+    const h = P.narrow ? 12 : 15
+    if (lift > 0) {
+      pen.globalAlpha = alpha * lift
+      sheet(pen, { x: x - 4, y: y - h * 0.76, w: w + 8, h }, 2, 10)
+      pen.globalAlpha = alpha
+    }
+    marker(pen, x - 4, y - h * 0.76, w + 8, h, 1, 0.85 * light)
+    text(pen, x + 15, y, String(n), 1, { size: 11.5, weight: 600, align: 'right', color })
+    // 저자는 진하게, 제목은 흐리게
+    const inner = w - 20
+    pen.fillStyle = rgba(color, 0.62)
+    pen.fillRect(x + 20, y - 5.2, inner * 0.3, 2.7)
+    pen.fillStyle = rgba(color, 0.3)
+    pen.fillRect(x + 20 + inner * 0.3 + 3, y - 5.2, (inner * 0.7 - 3) * LONG[(n * 5) % 8], 2.7)
+    pen.restore()
+  }
+
+  function drawList(pen, time) {
+    const { list, spot, tail, heads, col, narrow } = P
+    sheet(pen, list)
+    text(pen, list.x + 10, list.y + (narrow ? 18 : 25), 'References', 1, { size: narrow ? 11.5 : 13, weight: 700, font: SERIF })
+    // 꼬리의 기능 이름
+    heads.forEach(({ f, lines, y }) => {
+      const s = STEPS.find((q) => q.fn === f)
+      const go = phase(time, s.at + 1.5, s.at + 2)
+      lines.forEach((l, i) => text(pen, list.x + 10, y + 13 * i, l, go, { size: narrow ? 11 : 11.5, weight: 600, color: GREY }))
+    })
+    const w = col - 5
+    for (let n = 1; n <= ALL; n++) {
+      const [x, y] = spot[n]
+      if (n <= CORE) {
+        // 뽑혀 나간 자리
+        const gone = phase(time, MOVE[n], MOVE[n] + 0.3) * (1 - phase(time, STEPS[9].at + 0.6, STEPS[9].at + 1.1))
+        if (gone > 0) {
+          pen.strokeStyle = rgba(INK, 0.28 * gone)
+          pen.lineWidth = 0.8
+          pen.setLineDash([2, 2.5])
+          pen.beginPath()
+          pen.moveTo(x + 20, y - 3.8)
+          pen.lineTo(x + w - 4, y - 3.8)
+          pen.stroke()
+          pen.setLineDash([])
+        }
+        if (time < MOVE[n]) row(pen, x, y, n, w, INK, { light: lit(time, MOVE[n] - 0.45, MOVE[n]) })
+        continue
+      }
+      const e = phase(time, MOVE[n], MOVE[n] + 0.9)
+      row(pen, mix(x, tail[n][0], e), mix(y, tail[n][1], e), n, w, blend(INK, GREY, e), { light: lit(time, MOVE[n] - 0.35, MOVE[n] + 0.75) * 0.9 })
+    }
+  }
+
+  /* ---- 기능별 표 ---- */
+
+  const FLY = 0.85
+  /** 인용이 나온 자리. 다시 나올 때마다 하나씩 는다. */
+  const seen = (n) => STEPS.filter((s) => s.refs.includes(n)).map((s) => [s.sec, s.again ? s.at + 1.5 : MOVE[n] + FLY])
+
+  function drawCore(pen, time) {
+    const { core, groups, seat, narrow } = P
+    const come = phase(time, STEPS[0].at - 0.5, STEPS[0].at + 0.2)
+    if (come <= 0) return
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(0, 10 * (1 - come))
+    sheet(pen, core, 3)
+    for (const { f, y } of groups) {
+      const s = STEPS.find((q) => q.fn === f)
+      const go = clamp((time - s.at - 0.75) / 0.45)
+      if (go <= 0) continue
+      pen.save()
+      pen.beginPath()
+      pen.rect(core.x, y - 14, 14 + 230 * go, 20)
+      pen.clip()
+      text(pen, core.x + 14, y, FN[f][0], 1, { size: narrow ? 12 : 13, weight: 600 })
+      pen.restore()
+    }
+    for (let n = 1; n <= CORE; n++) {
+      if (time < MOVE[n] + FLY) continue
+      const [x, y] = seat[n]
+      const list = seen(n)
+      const again = Math.max(0, ...list.slice(1).map(([, at]) => lit(time, at - 0.4, at + 1.3)))
+      const w = 84
+      row(pen, x, y, n, w, TEAL, { light: again })
+      let tx = x + w + 9
+      list.forEach(([sec, at], i) => {
+        const go = phase(time, at, at + 0.35)
+        if (go <= 0) return
+        const label = (i ? ' · ' : '') + sec
+        pen.font = `400 11.5px ${P.font}`
+        const lw = pen.measureText(label).width
+        if (i) marker(pen, tx + 6, y - 11, lw - 4, 14.5, go, 0.8 * (1 - phase(time, at + 1.2, at + 1.7)))
+        tx += text(pen, tx, y, label, go, { size: 11.5, color: blend(INK, [255, 255, 255], 0.15) })
+      })
+    }
+    pen.restore()
+  }
+
+  /** 문장에서 참고문헌으로, 다시 나온 인용이면 이미 옮긴 줄로 잇는 선 */
+  function drawTie(pen, time, from) {
+    if (!from) return
+    const { s } = from
+    const targets = s.again ? [[P.seat[s.again], s.at + 0.75, s.at + s.dur - 0.5]] : s.refs.length > 2 ? [] : s.refs.map((n) => [P.spot[n], MOVE[n] - 0.6, MOVE[n] - 0.02])
+    for (const [[x, y], at, off] of targets) {
+      const go = phase(time, at, at + 0.4)
+      const alpha = (1 - phase(time, off, off + 0.2)) * from.go
+      if (go <= 0 || alpha <= 0) continue
+      const down = P.narrow && s.again
+      const a = down ? [P.body.x + 13, from.y + 13] : [from.x, from.y]
+      const b = down ? [x - 3, y - 4] : [x - 3, y - 4]
+      const c = down ? [a[0] - 9, a[1] + 50] : [(a[0] + b[0]) / 2 + (s.again ? 0 : 6), a[1]]
+      const d = down ? [b[0] - 12, b[1] - 20] : [(a[0] + b[0]) / 2 - (s.again ? 0 : 6), b[1]]
+      pen.strokeStyle = rgba(DEEP, alpha)
+      pen.lineWidth = 2
+      pen.setLineDash([700 * go, 700])
+      pen.beginPath()
+      pen.moveTo(...a)
+      pen.bezierCurveTo(...c, ...d, ...b)
+      pen.stroke()
+      pen.setLineDash([])
+    }
+  }
+
+  /** 참고문헌에서 뽑혀 표로 건너가는 줄 */
+  function drawFlying(pen, time) {
+    for (let n = 1; n <= CORE; n++) {
+      const t = (time - MOVE[n]) / FLY
+      if (t < 0 || t >= 1) continue
+      const e = phase(t, 0, 1)
+      const a = P.spot[n]
+      const b = P.seat[n]
+      const w = mix(P.col - 5, 84, e)
+      row(pen, mix(a[0], b[0], e), mix(a[1], b[1], e) - (P.narrow ? 0 : 22) * Math.sin(Math.PI * e), n, w, blend(INK, TEAL, e), { lift: Math.sin(Math.PI * clamp(0.12 + 0.88 * t)), light: 0.8 * (1 - e) })
+    }
+  }
+
+  /** 문서 위에 적는 이름 */
+  function drawNames(pen, time, view) {
+    const { body, list, core, narrow } = P
+    const style = { size: narrow ? 12 : 13, weight: 600 }
+    const split = phase(time, SPLIT, SPLIT + 0.6)
+    const come = phase(time, 0.2, 0.8)
+    const up = narrow ? 8 : 10
+    const w = text(pen, body.x + 1, body.y - up, 'paper', come, { size: 12.5, weight: 600, font: MONO })
+    text(pen, body.x + 1 + w, body.y - up, '.pdf', come, { size: 12.5, weight: 600, font: MONO, color: TEAL })
+    const count = (box, title, n, color) => {
+      const used = text(pen, box.x + 1, box.y - up, title, split, { ...style, color })
+      text(pen, box.x + 1 + used + 7, box.y - up, view.L(`${n}건`, String(n)), split, { size: mix(narrow ? 20 : 26, narrow ? 15.5 : 19, split), weight: 600, color })
+    }
+    text(pen, list.x + 1, list.y - up, view.L(`참고문헌 ${ALL}건`, `${ALL} references`), come * (1 - split), style)
+    text(pen, core.x + 1, core.y - up, view.L('인용이 하는 일', 'What each citation does'), phase(time, STEPS[0].at, STEPS[0].at + 0.5) * (1 - split), style)
+    count(list, 'Provenance tail', ALL - CORE, GREY.map((v) => v * 0.8))
+    count(core, 'Intellectual core', CORE, TEAL)
+  }
+
+  function paint(pen, time, view) {
+    pen.globalAlpha = 1
+    pen.globalCompositeOperation = 'source-over'
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, P.W, P.H)
+    const come = phase(time, 0, 0.7)
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(0, 18 * (1 - come))
+    const spots = drawBody(pen, time)
+    drawList(pen, time)
+    pen.restore()
+    drawCore(pen, time)
+    const from = drawSentence(pen, time, spots, view)
+    drawTie(pen, time, from)
+    drawFlying(pen, time)
+    drawNames(pen, time, view)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 668] : [722, 470]),
+    setup,
+    paint,
+    caption(time, { L }) {
+      const at = (i) => STEPS[i].at
+      if (time < at(0)) return L('논문 한 편에 참고문헌 40건이 달려 있다. 번호순 목록에서는 모두 같은 한 줄로 보인다.', 'A paper lists 40 references. In the numbered list they all look alike.')
+      if (time < at(2)) return L('본문에서 번호가 붙은 문장을 읽고 그 인용이 하는 일을 정한다. 1, 2, 3번은 이 연구를 시작하게 했다.', 'Read the sentence that carries the number and decide what the citation does. References 1, 2 and 3 are why the study began.')
+      if (time < at(3)) return L('4, 5번은 방법이 어디에서 왔는지를 말한다.', 'References 4 and 5 say where the method came from.')
+      if (time < at(4)) return L('6, 7번은 성능을 견주는 상대다.', 'References 6 and 7 are what the performance is measured against.')
+      if (time < at(5)) return L('3번이 Results에 다시 나온다. 새로 세지 않고 나온 자리만 더 적는다.', 'Reference 3 returns in the Results. It is not counted again; only the new place is added.')
+      if (time < at(6)) return L('8, 9번은 평가에 쓴 정답 표지의 출처다.', 'References 8 and 9 supplied the labels used for evaluation.')
+      if (time < at(8)) return L('Discussion에서는 결과를 해석하는 근거와 다른 분야의 틀을 인용한다.', 'The Discussion cites the biology and the outside frame used to interpret the result.')
+      if (time < at(9)) return L('3번이 또 나온다. 한계를 짚고, 넘어서고, 그 틀로 결과를 해석한다. 세 번의 등장이 한 논증이다.', 'Reference 3 again: its limit is named, it is outperformed, and it frames the result. Three appearances, one argument.')
+      if (time < SPLIT) return L('Methods의 번호는 자료와 도구를 어디에서 가져왔는지 적은 것이다. 목록에 남은 줄이 모두 여기에 든다.', 'The numbers in the Methods record where data and tools came from. Every line left in the list belongs here.')
+      return L('40건 가운데 논지를 움직이는 것은 12건이고 28건은 출처의 기록이다. Geneformer에서는 46건과 약 110건이었다.', 'Of 40 references, 12 carry the argument and 28 record sources. In Geneformer the split was 46 and about 110.')
+    },
+    alt: ({ L }) =>
+      L(
+        '논문 본문에서 번호가 붙은 문장을 차례로 읽고, 참고문헌 목록에서 그 줄을 뽑아 동기, 방법, 비교, 정답, 배경 생물학, 해석 틀의 여섯 기능 아래로 옮긴다. 3번 인용은 Introduction, Results, Discussion에 모두 나온다. Methods까지 읽으면 목록에는 자료와 도구의 출처 28건만 남고 논지를 움직이는 12건이 따로 모인다.',
+        'Sentences with citation numbers are read in turn, and the matching lines are pulled from the reference list and placed under six functions: motivation, method, benchmarking, labels, background biology and interpretation. Reference 3 appears in the Introduction, Results and Discussion. In the end the list keeps only 28 records of data and tools, and the 12 references that carry the argument stand apart.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
