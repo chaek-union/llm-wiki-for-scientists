@@ -602,7 +602,7 @@
       if (time < P.files[2].at) return L('유전자, 로그 배수 변화, 조정된 유의확률이 있으면 차등 발현 결과다.', 'Gene, log fold change and adjusted p-value make it a set of differential expression (DE) results.')
       if (time < ASK - 0.2) return L('나머지 파일도 열어 무엇이 들었는지 적는다. 파일 이름은 바꾸지 않는다.', 'The other files are opened and described too. Their names are left unchanged.')
       if (time < AGAIN) return L('반년 뒤 차등 발현 결과가 필요해지면 에이전트는 목록 문서부터 읽는다.', 'Half a year later the DE results are needed. The agent reads the manifest first.')
-      return L('파일을 전부 다시 열지 않고 필요한 표 하나만 열어 분석에 쓴다.', 'It opens the one table it needs for the analysis, not every file again.')
+      return L('파일을 전부 다시 열지 않고 필요한 표 하나만 열어 분석에 쓴다. 표의 값은 모의 데이터다.', 'It opens the one table it needs for the analysis, not every file again. Table values are simulated.')
     },
     alt: ({ L }) =>
       L(
