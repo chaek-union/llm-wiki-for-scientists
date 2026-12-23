@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>검색 후보에서 근거를 고르는 과정</title>
+</head>
+<body>
+<noscript><img src="candidates-to-evidence.png" alt="위키 문서에서 고른 검색 후보 열 건, 근거로 남은 세 건, 그 근거로 쓴 종합 문서" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 9장. 검색 후보와 근거의 차이.
+ *
+ * 검색은 질문에 든 단어 A와 B가 많은 문서를 위로 올린다. 그 문서에 A와 B의 관계가 적혀 있는지는
+ * 모른다. 에이전트가 후보를 하나씩 열어 질문한 관계가 문장으로 적힌 문서만 근거로 남긴다. 결과가
+ * 어긋나는데 조건이 비어 있는 문서는 원문 PDF의 표까지 내려가 채운다. 근거로 쓴 답은 종합 문서에
+ * 적히고 위키로 돌아가 다음 질문의 출발점이 된다. 노란색은 지금 읽거나 쓰는 부분이다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const TEAL = [45, 106, 106]
+  const WHITE = [255, 255, 255]
+  const HUE = { A: [214, 106, 84], B: [92, 126, 178], C: [58, 142, 128] }
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const SERIF = "Georgia, 'Times New Roman', serif"
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.4))
+  const pose = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
+
+  // 시각(초)
+  const ASK = 0.9
+  const SEARCH = 2.9
+  const PICK = 4.7
+  const READ = 7.2
+  const HOLD = [3.2, 0.95, 0.95, 2.7, 0.85, 2.3, 0.75, 0.75, 0.85, 2.4] // 후보마다 읽는 시간
+  const OPENED = HOLD.map((_, i) => READ + HOLD.slice(0, i).reduce((a, b) => a + b, 0))
+  const PDF = READ + HOLD.reduce((a, b) => a + b, 0)
+  const WRITE = PDF + 3.7
+  const SAVE = WRITE + 4.3
+  const AGAIN = SAVE + 2.1
+  const END = AGAIN + 2.6
+
+  /** 검색 순위대로 놓은 후보 열 건. words는 A와 B가 나온 횟수, rows는 그 문서의 중심 문장 */
+  const NOTES = (L) => [
+    { title: L('{A}와 {B} 재는 법', 'Measuring {A} and {B}'), words: 13, rows: [L('{A}를 쟀다.', '{A} was measured.'), L('{B}도 쟀다.', '{B} was measured.')] },
+    { title: L('{A}와 {B} 소개', 'About {A} and {B}'), words: 11, rows: [L('{A}란 무엇인가', 'What {A} is'), L('{B}란 무엇인가', 'What {B} is')] },
+    { title: L('{A}의 종류', 'Types of {A}'), words: 10, rows: [L('{A}는 여러 가지다.', '{A} has many types.'), L('{B}는 이름만 나온다.', '{B} is only named.')] },
+    { title: L('{A}와 {B} 관찰', '{A} and {B} observed'), words: 9, found: L('{A}가 늘면 {B}도 늘었다.', 'As {A} rose, {B} rose.'), known: true },
+    { title: L('{B}의 종류', 'Types of {B}'), words: 8, rows: [L('{B}는 여러 가지다.', '{B} has many types.'), L('{A}는 이름만 나온다.', '{A} is only named.')] },
+    { title: L('{A}를 늘린 실험', 'Raising {A}'), words: 7, found: L('{A}를 늘리자 {B}도 늘었다.', 'Raising {A} raised {B}.'), known: true },
+    { title: L('{A}의 역사', 'History of {A}'), words: 6, rows: [L('{A}는 오래되었다.', '{A} is long known.'), L('{B}는 뒤에 나왔다.', '{B} came later.')] },
+    { title: L('{B}의 역사', 'History of {B}'), words: 5, rows: [L('{B}는 오래되었다.', '{B} is long known.'), L('{A}는 뒤에 나왔다.', '{A} came later.')] },
+    { title: L('{A}와 {C} 실험', '{A} and {C}'), words: 5, rows: [L('{A}가 늘면 {C}도 늘었다.', 'As {A} rose, {C} rose.'), L('{B}는 재지 않았다.', '{B} was not measured.')] },
+    { title: L('{A}와 {B} 다시 보기', '{A} and {B} revisited'), words: 4, found: L('{A}가 늘어도 {B}는 같았다.', '{A} rose, {B} did not.'), known: false },
+  ]
+  const KEEP = [3, 5, 9] // 근거로 남는 후보
+  const DW = 16
+  const DH = 21
+
+  let P
+
+  function setup(view) {
+    const { narrow, L } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 676 : 486
+    const notes = NOTES(L)
+    const random = seeded(11)
+    notes.forEach((n) => {
+      // 문서의 글줄과 그 사이에 섞인 단어 A, B
+      const spots = []
+      for (let r = 0; r < 8; r++) for (let c = 0; c < 2; c++) spots.push([r, c, random()])
+      const only = n.title.includes('{A}') && n.title.includes('{B}') ? null : n.title.includes('{A}') ? 'A' : 'B'
+      n.marks = spots.sort((a, b) => a[2] - b[2]).slice(0, n.words).map(([r, c], i) => ({ r, x: 0.06 + 0.46 * c + 0.26 * random(), key: only && i > 1 ? only : i % 2 ? 'B' : 'A' }))
+      n.ends = Array.from({ length: 9 }, () => 0.8 + 0.2 * random())
+    })
+
+    const wallAll = narrow ? [10, 104, 330, 562] : [12, 112, 698, 346]
+    const wall = narrow ? [10, 594, 330, 66] : [12, 112, 112, 346]
+    // 만 건의 문서. 화면 밖까지 이어진다.
+    const cells = []
+    const px = 20.5
+    const py = 26.5
+    const rows = narrow ? 30 : 21
+    const cols = narrow ? 17 : 35
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        const k = random()
+        cells.push({ x: wallAll[0] + 4 + px * c, y: wallAll[1] - 4 - py * 6 + py * r, has: k < 0.16 ? 'A' : k < 0.32 ? 'B' : '', len: [0, 1, 2, 3].map(() => 0.55 + 0.45 * random()), at: random() })
+      }
+    // 후보 열 건이 있던 자리
+    const seen = cells.filter((c) => c.y > wallAll[1] + 40 && c.y < wallAll[1] + wallAll[3] - 50)
+    const spot = notes.map((_, i) => {
+      const tx = wallAll[0] + wallAll[2] * [0.3, 0.72, 0.16, 0.55, 0.9, 0.42, 0.08, 0.8, 0.25, 0.63][i]
+      const ty = wallAll[1] + wallAll[3] * [0.5, 0.28, 0.24, 0.66, 0.55, 0.2, 0.7, 0.8, 0.82, 0.45][i]
+      const best = seen.reduce((a, b) => (Math.hypot(a.x - tx, a.y - ty) < Math.hypot(b.x - tx, b.y - ty) ? a : b))
+      best.pick = i
+      return [best.x, best.y, DW, DH]
+    })
+    const seat = notes.map((_, i) => (narrow ? [21 + 66 * (i % 5), 116 + 70 * Math.floor(i / 5), 46, 60] : [156 + 66 * (i % 2), 114 + 70.5 * Math.floor(i / 2), 46, 60]))
+    const open = narrow ? [180, 284, 160, 211] : [518, 114, 192, 253]
+    const card = KEEP.map((_, k) => (narrow ? [10, 284 + 97 * k, 158, 88] : [300, 114 + 118 * k, 184, 106]))
+    const answer = narrow ? [180, 284, 160, 282] : [518, 114, 192, 342]
+    const back = narrow ? [292, 616, DW, DH] : [57.5, 372, DW, DH]
+    P = { W, H, notes, wallAll, wall, cells, spot, seat, open, card, answer, back, narrow }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha, { size = 12.5, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  const parts = (str) => str.split(/(\{[ABC]\})/).filter(Boolean)
+  /** {A}처럼 적은 주제는 색이 있는 이름표로 그린다. 그린 너비를 돌려준다. */
+  function rich(pen, x, y, str, alpha, { size = 12.5, weight = 400, color = INK, draw = true } = {}) {
+    let at = x
+    for (const part of parts(str)) {
+      if (part[0] === '{') {
+        const w = size + 3
+        if (draw) {
+          pen.fillStyle = rgba(HUE[part[1]], alpha)
+          pen.beginPath()
+          pen.roundRect(at, y - size + 0.4, w, w, 4)
+          pen.fill()
+          text(pen, at + w / 2, y, part[1], alpha, { size: size - 0.5, weight: 600, align: 'center', color: WHITE })
+        }
+        at += w + 1.5
+      } else {
+        pen.font = `${weight} ${size}px ${P.font}`
+        const w = pen.measureText(part).width
+        if (draw) text(pen, at, y, part, alpha, { size, weight, color })
+        at += w + 1.5
+      }
+    }
+    return at - x
+  }
+  function sheet(pen, x, y, w, h, r = 3, blur = 12) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+  function halo(pen, [x, y, w, h], alpha, pad = 4, round = pad + 2) {
+    if (alpha <= 0) return
+    pen.fillStyle = rgba(MARK, 0.9 * alpha)
+    pen.beginPath()
+    pen.roundRect(x - pad, y - pad, w + 2 * pad, h + 2 * pad, round)
+    pen.fill()
+  }
+  function bar(pen, x, y, w, h = 3, a = 0.25) {
+    pen.fillStyle = rgba(INK, a)
+    pen.fillRect(x, y, w, h)
+  }
+  function pill(pen, cx, y, str, alpha, color) {
+    if (alpha <= 0) return
+    pen.font = `600 12px ${P.font}`
+    const w = pen.measureText(str).width + 22
+    pen.fillStyle = rgba(color, alpha)
+    pen.beginPath()
+    pen.roundRect(cx - w / 2, y + 5 * (1 - alpha), w, 25, 12.5)
+    pen.fill()
+    text(pen, cx, y + 17 + 5 * (1 - alpha), str, alpha, { size: 12, weight: 600, align: 'center', color: WHITE })
+  }
+
+  /* ---- 위키의 문서 더미 ---- */
+
+  const narrowing = (time) => phase(time, PICK + 0.2, PICK + 1.5)
+  function wallRect(time) {
+    return pose(P.wallAll, P.wall, narrowing(time))
+  }
+  function drawWall(pen, time) {
+    const rect = wallRect(time)
+    pen.fillStyle = 'rgba(255,255,255,0.5)'
+    pen.beginPath()
+    pen.roundRect(...rect, 8)
+    pen.fill()
+    pen.save()
+    pen.clip()
+    const roll = 150 * (1 - phase(time, -1.6, SEARCH - 0.1)) // 처음에는 더미가 천천히 흘러간다
+    const faded = lit(time, SEARCH + 1, PICK + 1)
+    for (const c of P.cells) {
+      if (c.pick !== undefined && time > PICK) continue
+      const y = c.y + roll
+      if (y > rect[1] + rect[3] || y < rect[1] - DH || c.x > rect[0] + rect[2]) continue
+      const sweep = phase(time, SEARCH + 0.1 + 0.9 * ((c.x - 12) / P.W), SEARCH + 0.4 + 0.9 * ((c.x - 12) / P.W))
+      const dim = c.pick !== undefined ? 1 : 1 - (c.has ? 0.55 : 0.8) * faded
+      pen.globalAlpha = dim
+      pen.fillStyle = '#fff'
+      pen.fillRect(c.x, y, DW, DH)
+      pen.strokeStyle = 'rgba(38,56,58,0.28)'
+      pen.lineWidth = 0.6
+      pen.strokeRect(c.x, y, DW, DH)
+      bar(pen, c.x + 2.5, y + 3, 7, 1.6, 0.6)
+      c.len.forEach((v, i) => bar(pen, c.x + 2.5, y + 7 + 3.3 * i, 11 * v, 1.2, 0.32))
+      const show = sweep * (1 - phase(time, PICK + 1, PICK + 2))
+      const keys = c.pick !== undefined ? ['A', 'B', 'A', 'B'] : c.has ? [c.has] : []
+      keys.forEach((key, i) => {
+        pen.fillStyle = rgba(HUE[key], show)
+        pen.fillRect(c.x + 2.5 + (i % 2) * 6, y + 6 + 3.3 * (keys.length > 1 ? i : Math.floor(4 * c.at)), 5, 3)
+      })
+    }
+    pen.globalAlpha = 1
+    pen.restore()
+    pen.strokeStyle = rgba(TEAL, 0.4)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.roundRect(...rect, 8)
+    pen.stroke()
+  }
+
+  /* ---- 노트 한 건 ---- */
+
+  /** rect에 맞추어 노트를 그린다. 작을 때는 글줄만, 클 때는 글자가 보인다. fold가 1이면 근거 카드 모양이다. */
+  function drawNote(pen, i, rect, time, { alpha = 1, fold = 0, words = 1, scan = -1, found = 0, cond = 0 } = {}) {
+    if (alpha <= 0) return
+    const n = P.notes[i]
+    const [x, y, w, h] = rect
+    const base = mix(P.open[2], P.card[0][2], fold)
+    const s = w / base
+    const near = phase(s, 0.45, 0.8)
+    pen.save()
+    pen.globalAlpha *= alpha
+    sheet(pen, x, y, w, h, 1.5 + 1.5 * near, mix(7, 12, near))
+    pen.beginPath()
+    pen.rect(x, y, w, h)
+    pen.clip()
+    pen.translate(x, y)
+    pen.scale(s, s)
+    const inner = base - 24
+    const body = P.open[3]
+    // 제목
+    if (near < 1) bar(pen, 12, 15, inner * 0.62, 11, 0.62 * (1 - near))
+    if (near > 0) {
+      let tx = 12
+      if (fold > 0) {
+        const badge = phase(fold, 0.6, 1)
+        pen.fillStyle = rgba(INK, badge)
+        pen.beginPath()
+        pen.roundRect(10, 9, i > 8 ? 24 : 18, 17, 8.5)
+        pen.fill()
+        text(pen, 10 + (i > 8 ? 12 : 9), 22, String(i + 1), badge, { size: 11.5, weight: 600, align: 'center', color: WHITE })
+        tx += (i > 8 ? 28 : 22) * fold
+      }
+      rich(pen, tx, 24 - 1.5 * fold, n.title, near, { size: 13 - 0.8 * fold, weight: 600 })
+    }
+    // 글줄. 가운데에 중심 문장이 들어갈 자리를 비운다.
+    const gap = P.narrow ? 14.5 : 18
+    const top = P.narrow ? 37 : 42
+    const rowY = (r) => top + gap * r + (r > 3 ? (P.narrow ? 46 : 52) * near : 2 * (1 - near))
+    const flat = 1 - fold
+    if (scan > 0 && scan < 1 && flat > 0.9) {
+      const at = mix(30, body - 4, scan)
+      const band = pen.createLinearGradient(0, at - 40, 0, at + 4)
+      band.addColorStop(0, rgba(MARK, 0))
+      band.addColorStop(1, rgba(MARK, 0.6))
+      pen.fillStyle = band
+      pen.fillRect(4, at - 40, base - 8, 44)
+    }
+    if (flat > 0) {
+      const thick = mix(6, 3, near)
+      n.ends.forEach((v, r) => {
+        const last = r > (P.narrow ? 7 : 8)
+        if (!last) bar(pen, 12, rowY(r) + (near < 1 ? 4 * (1 - near) * r : 0), inner * v, thick, 0.25 * flat)
+      })
+      for (const m of n.marks) {
+        const my = rowY(m.r) + (near < 1 ? 4 * (1 - near) * m.r : 0) + thick / 2
+        const mw = mix(30, 14, near)
+        const mh = mix(15, 13, near)
+        pen.fillStyle = rgba(HUE[m.key], words * flat)
+        pen.beginPath()
+        pen.roundRect(12 + inner * m.x, my - mh / 2, mw, mh, 3.5)
+        pen.fill()
+        text(pen, 12 + inner * m.x + 7, my + 4.1, m.key, near * flat * words, { size: 11, weight: 600, align: 'center', color: WHITE })
+      }
+    }
+    // 중심 문장
+    if (near > 0) {
+      const sy = mix(rowY(3) + (P.narrow ? 26 : 30), P.narrow ? 45 : 51, fold)
+      if (n.found) {
+        const width = rich(pen, 12, sy, n.found, near, { draw: false })
+        pen.fillStyle = rgba(MARK, 0.85 * near)
+        pen.fillRect(9, sy - 14, (width + 5) * found, 19)
+        rich(pen, 12, sy, n.found, near)
+        const cy = sy + (P.narrow ? 21 : 24)
+        const label = view.L('조건: ', 'Condition: ')
+        const lw = rich(pen, 12, cy, label, 0.62 * near, { size: 12 })
+        const have = view.L(i === 9 ? '{C} 없음' : '{C} 있음', i === 9 ? 'no {C}' : 'with {C}')
+        const on = n.known ? 1 : cond
+        if (!n.known && on < 1) {
+          pen.strokeStyle = rgba(INK, 0.55 * near * (1 - on))
+          pen.lineWidth = 1
+          pen.setLineDash([3, 2.5])
+          pen.strokeRect(12 + lw, cy - 12, 46, 16)
+          pen.setLineDash([])
+          text(pen, 12 + lw + 23, cy + 0.5, '?', near * (1 - on), { size: 12, weight: 600, align: 'center' })
+        }
+        if (on > 0) {
+          if (!n.known) {
+            const ww = rich(pen, 12 + lw, cy, have, 0, { size: 12, draw: false })
+            pen.fillStyle = rgba(MARK, 0.85 * on * (1 - phase(time, WRITE - 0.4, WRITE + 0.2)))
+            pen.fillRect(9 + lw, cy - 13, ww + 5, 18)
+          }
+          rich(pen, 12 + lw, cy, have, near * on, { size: 12 })
+        }
+        if (fold > 0) for (let k = 0; k < (P.narrow ? 1 : 2); k++) bar(pen, 12, cy + 11 + 8 * k, inner * (k ? 0.6 : 0.94), 3, 0.22 * fold)
+      } else {
+        n.rows.forEach((row, k) => rich(pen, 12, sy + k * (P.narrow ? 21 : 24), row, near))
+      }
+    }
+    pen.restore()
+  }
+  let view
+
+  /** 후보 i가 열려 있는 정도 */
+  function opening(i, time) {
+    const from = OPENED[i]
+    const quick = HOLD[i] < 1.2
+    const come = phase(time, from - 0.05, from + (quick ? 0.35 : 0.6))
+    const leave = phase(time, from + HOLD[i] - (quick ? 0.2 : 0.35), from + HOLD[i] + (quick ? 0.15 : 0.35))
+    return { come, leave }
+  }
+  const verdictAt = (i) => OPENED[i] + (HOLD[i] < 1.2 ? 0.42 : i === 0 ? 1.95 : 1.35)
+
+  function drawSeats(pen, time) {
+    P.notes.forEach((n, i) => {
+      const go = phase(time, PICK + 0.07 * i, PICK + 0.95 + 0.07 * i)
+      if (time < PICK) return
+      const kept = KEEP.includes(i)
+      const [x, y, w, h] = pose(P.spot[i], P.seat[i], go)
+      const rect = [x, y - 26 * Math.sin(Math.PI * go), w, h]
+      const judged = phase(time, verdictAt(i), verdictAt(i) + 0.4)
+      const { come, leave } = opening(i, time)
+      halo(pen, rect, come * (1 - leave), 3.5)
+      drawNote(pen, i, rect, time, { alpha: kept ? 1 : 1 - 0.62 * judged * leave })
+      const on = phase(time, PICK + 0.9 + 0.05 * i, PICK + 1.3 + 0.05 * i)
+      text(pen, rect[0] - 4, rect[1] + 11, String(i + 1), on * (kept ? 1 : 1 - 0.5 * leave), { size: 12, weight: 600, align: 'right' })
+    })
+  }
+
+  /** 근거로 남은 후보와 카드를 잇는 선 */
+  function drawTies(pen, time) {
+    if (P.narrow) return
+    KEEP.forEach((i, k) => {
+      const t = phase(time, OPENED[i] + HOLD[i] - 0.1, OPENED[i] + HOLD[i] + 0.5)
+      if (t <= 0) return
+      const a = [P.seat[i][0] + P.seat[i][2] + 2, P.seat[i][1] + 30]
+      const b = [P.card[k][0] - 2, P.card[k][1] + 53]
+      pen.strokeStyle = rgba(TEAL, 0.65)
+      pen.lineWidth = 1.5
+      pen.beginPath()
+      pen.moveTo(...a)
+      const m = (b[0] - a[0]) * 0.5
+      pen.save()
+      pen.rect(a[0] - 2, 90, (b[0] - a[0] + 4) * t, 400)
+      pen.clip()
+      pen.beginPath()
+      pen.moveTo(...a)
+      pen.bezierCurveTo(a[0] + m, a[1], b[0] - m, b[1], ...b)
+      pen.stroke()
+      pen.restore()
+    })
+  }
+
+  function drawReading(pen, time) {
+    // 근거 카드
+    KEEP.forEach((i, k) => {
+      const { leave } = opening(i, time)
+      if (leave < 1) return
+      const s = time - WRITE
+      const use = k < 2 ? lit(s, 0.7, 1.9) : lit(s, 2.4, 3.3)
+      halo(pen, P.card[k], Math.max(use, i === 9 ? lit(time, PDF + 0.1, WRITE - 0.6) * 0.8 : 0), 3.5)
+      drawNote(pen, i, P.card[k], time, { fold: 1, found: 1, cond: i === 9 ? phase(time, PDF + 2.75, PDF + 3.05) : 1 })
+    })
+    // 지금 펼친 후보
+    P.notes.forEach((n, i) => {
+      const { come, leave } = opening(i, time)
+      if (come <= 0 || leave >= 1) return
+      const k = KEEP.indexOf(i)
+      const quick = HOLD[i] < 1.2
+      const scan = clamp((time - OPENED[i] - (quick ? 0.2 : 0.55)) / (quick ? 0.4 : i === 0 ? 1.4 : 0.9))
+      const target = k < 0 ? P.seat[i] : P.card[k]
+      const rect = leave > 0 ? pose(P.open, target, leave) : pose(P.seat[i], P.open, come)
+      drawNote(pen, i, rect, time, { fold: k < 0 ? 0 : leave, scan, found: phase(time, verdictAt(i) - 0.45, verdictAt(i)), cond: 0, alpha: k < 0 ? 1 - 0.7 * leave : 1 })
+      const v = phase(time, verdictAt(i), verdictAt(i) + 0.2) * (1 - phase(leave, 0, 0.2))
+      const good = k >= 0
+      pill(pen, P.open[0] + P.open[2] / 2, P.open[1] + P.open[3] + 13, good ? view.L('질문한 관계 있음', 'Relation stated') : view.L('질문한 관계 없음', 'Relation not stated'), v, good ? TEAL : [112, 126, 128])
+    })
+  }
+
+  /* ---- 원문 PDF ---- */
+
+  function drawPdf(pen, time) {
+    const t = time - PDF
+    const come = phase(t, 0.15, 0.85)
+    const gone = phase(time, WRITE - 0.55, WRITE - 0.05)
+    if (come <= 0 || gone >= 1) return
+    const [ox, oy, w] = P.answer
+    const h = P.narrow ? 236 : 262
+    pen.save()
+    pen.globalAlpha = come * (1 - gone)
+    const x = ox
+    const y = oy + 40 * (1 - come)
+    sheet(pen, x, y, w, h, 1.5, 15)
+    pen.translate(x, y)
+    const L = 13
+    const inner = w - 26
+    const half = (inner - 9) / 2
+    bar(pen, L, 13, inner, 0.7, 0.5)
+    text(pen, L, 31, 'Title of the paper', 1, { size: 13.5, weight: 700, font: SERIF })
+    bar(pen, L, 38, inner * 0.55, 2.2, 0.35)
+    const lines = P.narrow ? 12 : 15
+    for (const c of [0, 1]) for (let r = 0; r < lines; r++) bar(pen, L + c * (half + 9), 48 + 6.4 * r, r === lines - 1 ? half * 0.6 : half * (0.94 + 0.06 * ((r * 7 + c) % 3) / 2), 2.4, 0.36)
+    // 표
+    const ty = 48 + 6.4 * lines + 9
+    const cw = inner / 3
+    const row = 22
+    const seek = phase(t, 1, 1.9)
+    if (seek > 0) {
+      pen.fillStyle = rgba(MARK, 0.85)
+      pen.fillRect(L + mix(0, 2 * cw, phase(t, 1.5, 2)), ty + 38, cw, row)
+    }
+    text(pen, L, ty + 8, 'Table 1', 1, { size: 11.5, weight: 700, font: SERIF })
+    for (const at of [14, 14 + row + 1, 14 + 2 * row + 5]) bar(pen, L, ty + at - 2, inner, 0.9, 0.75)
+    ;['A', 'B', 'C'].forEach((key, c) => rich(pen, L + cw * (c + 0.5) - 7.5, ty + 29.5, `{${key}}`, 1, { size: 12 }))
+    const vals = view.L('늘림,같음,없음', 'up,same,none').split(',')
+    vals.forEach((v, c) => text(pen, L + cw * (c + 0.5), ty + 53, v, 1, { size: 12.5, weight: c === 2 ? 600 : 400, align: 'center' }))
+    bar(pen, L, ty + 70, inner * 0.9, 2.4, 0.3)
+    bar(pen, L, ty + 76.4, inner * 0.5, 2.4, 0.3)
+    pen.restore()
+    // 표의 값이 노트의 빈칸으로 옮겨 간다.
+    const go = phase(t, 2.1, 2.85)
+    if (go > 0 && go < 1) {
+      const from = [ox + L + cw * 2.5 - 20, oy + ty + 53]
+      const c = P.card[2]
+      const to = [c[0] + 52, c[1] + (P.narrow ? 66 : 75)]
+      const x1 = mix(from[0], to[0], go)
+      const y1 = mix(from[1], to[1], go) - 22 * Math.sin(Math.PI * go)
+      const str = view.L('{C} 없음', 'no {C}')
+      const width = rich(pen, x1, y1, str, 1, { size: 12, draw: false })
+      pen.fillStyle = rgba(MARK, 1)
+      pen.beginPath()
+      pen.roundRect(x1 - 5, y1 - 14, width + 9, 20, 4)
+      pen.fill()
+      rich(pen, x1, y1, str, 1, { size: 12, weight: 600 })
+    }
+  }
+
+  /* ---- 종합 문서 ---- */
+
+  function answerRows() {
+    const { L } = view
+    return [
+      { at: 0.9, str: L('{C}가 있으면', 'With {C},') },
+      { at: 1.2, str: L('{A}가 늘 때 {B}도 는다.', '{B} rises with {A}.') },
+      { at: 1.6, links: [3, 5] },
+      { at: 2.6, str: L('{C}가 없으면', 'Without {C},'), space: true },
+      { at: 2.85, str: L('{B}는 그대로다.', '{B} stays the same.') },
+      { at: 3.2, links: [9] },
+    ]
+  }
+  function drawAnswer(pen, time) {
+    const t = time - WRITE
+    const come = phase(t, -0.1, 0.5)
+    if (come <= 0) return
+    const [x, y, w, h] = P.answer
+    const glow = Math.max(lit(time, AGAIN + 1.3, END + 9), 0)
+    pen.save()
+    pen.globalAlpha = come
+    halo(pen, [x, y, w, h], glow, 4)
+    pen.translate(0, 14 * (1 - come))
+    sheet(pen, x, y, w, h, 3, 14)
+    const L = x + 13
+    const inner = w - 26
+    text(pen, L, y + 25, '#', 1, { size: 13.5, weight: 600, color: TEAL })
+    rich(pen, L + 13, y + 25, view.L('{B}를 바꾸는 것', 'What changes {B}'), 1, { size: 13.5, weight: 600 })
+    const head = P.narrow ? 3 : 5
+    for (let r = 0; r < head; r++) bar(pen, L, y + 40 + 9 * r, inner * [1, 0.95, 0.98, 0.9, 0.6][P.narrow && r === 2 ? 4 : r], 3, 0.24)
+    // 이미 있던 글 사이가 벌어지고 답이 들어간다.
+    const room = phase(t, 0.45, 0.95)
+    const start = y + 40 + 9 * head + 20
+    let ry = start
+    for (const row of answerRows()) {
+      if (row.space) ry += 10
+      const go = clamp((t - row.at) / 0.4)
+      if (go > 0) {
+        const fresh = 1 - phase(time, SAVE - 0.3, SAVE + 0.3)
+        pen.save()
+        if (go < 1) {
+          pen.beginPath()
+          pen.rect(L - 4, ry - 16, (inner + 8) * go, 24)
+          pen.clip()
+        }
+        if (row.links) {
+          let lx = L
+          row.links.forEach((i) => {
+            const str = `[[${i + 1}]]`
+            text(pen, lx, ry, str, 1, { size: 12.5, weight: 600, font: MONO, color: TEAL })
+            lx += pen.measureText(str).width + 8
+          })
+        } else {
+          const rw = rich(pen, L, ry, row.str, 1, { size: 13, draw: false })
+          pen.fillStyle = rgba(MARK, 0.7 * fresh)
+          pen.fillRect(L - 3, ry - 14, rw + 5, 19)
+          rich(pen, L, ry, row.str, 1, { size: 13 })
+        }
+        pen.restore()
+      }
+      ry += P.narrow ? 21 : 23
+    }
+    const tail = mix(start - 11, ry - 4, room)
+    for (let r = 0; r < 9; r++) {
+      const by = tail + 9 * r
+      if (by < y + h - 12) bar(pen, L, by, inner * [0.97, 1, 0.93, 0.98, 0.9, 1, 0.94, 0.99, 0.55][r], 3, 0.24)
+    }
+    pen.restore()
+  }
+  /** 근거 카드의 문장이 답으로 건너간다. */
+  function drawMoves(pen, time) {
+    const t = time - WRITE
+    const L = P.answer[0] + 13
+    const start = P.answer[1] + 60 + 9 * (P.narrow ? 3 : 5)
+    const moves = [[0, 0.35, 1], [1, 0.55, 1], [2, 2.1, 4]]
+    for (const [k, at, line] of moves) {
+      const go = phase(t, at, at + 0.75)
+      if (go <= 0 || go >= 1) continue
+      const c = P.card[k]
+      const tx = L
+      const tyy = start + (P.narrow ? 21 : 23) * line + (line > 2 ? 10 : 0)
+      const n = P.notes[KEEP[k]]
+      const x1 = mix(c[0] + 12, tx, go)
+      const y1 = mix(c[1] + (P.narrow ? 45 : 51), tyy, go) - 16 * Math.sin(Math.PI * go)
+      pen.save()
+      pen.globalAlpha = 1 - phase(go, 0.75, 1)
+      const rw = rich(pen, x1, y1, n.found, 1, { draw: false })
+      pen.fillStyle = rgba(MARK, 0.95)
+      pen.fillRect(x1 - 3, y1 - 14, rw + 5, 19)
+      rich(pen, x1, y1, n.found, 1)
+      pen.restore()
+    }
+  }
+
+  /* ---- 위키로 돌아가는 길 ---- */
+
+  function path(t) {
+    const { answer, back, wall, H, narrow } = P
+    const pts = narrow
+      ? [[answer[0] + 120, answer[1] + answer[3]], [back[0] + DW / 2, back[1]]]
+      : [[answer[0] + answer[2] / 2, answer[1] + answer[3]], [answer[0] + answer[2] / 2, H - 13], [back[0] + DW / 2, H - 13], [back[0] + DW / 2, back[1] + DH]]
+    const len = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]))
+    let d = t * len.reduce((a, b) => a + b, 0)
+    const trail = [pts[0]]
+    for (let i = 0; i < len.length; i++) {
+      if (d <= len[i]) {
+        trail.push(pose(pts[i], pts[i + 1], len[i] ? d / len[i] : 1))
+        break
+      }
+      d -= len[i]
+      trail.push(pts[i + 1])
+    }
+    return trail
+  }
+  function mini(pen, cx, cy, s, glow) {
+    const w = DW * s
+    const h = DH * s
+    const x = cx - w / 2
+    const y = cy - h / 2
+    halo(pen, [x, y, w, h], glow, 3.5)
+    sheet(pen, x, y, w, h, 1.5, 6)
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(s, s)
+    bar(pen, 2.5, 3, 8, 1.8, 0.7)
+    ;['C', 'A', 'B'].forEach((key, i) => {
+      pen.fillStyle = rgba(HUE[key], 1)
+      pen.fillRect(2.5 + 3.8 * i, 7, 3, 3)
+    })
+    for (let i = 0; i < 3; i++) bar(pen, 2.5, 12 + 2.6 * i, [11, 10, 7][i], 1.2, 0.36)
+    pen.restore()
+  }
+  function drawReturn(pen, time) {
+    const go = phase(time, SAVE, SAVE + 1.7)
+    if (go <= 0) return
+    const trail = path(go)
+    pen.strokeStyle = rgba(TEAL, 0.75)
+    pen.lineWidth = 1.7
+    pen.lineJoin = 'round'
+    pen.setLineDash([5, 4])
+    pen.beginPath()
+    trail.forEach((p, i) => pen[i ? 'lineTo' : 'moveTo'](...p))
+    pen.stroke()
+    pen.setLineDash([])
+    const [x, y] = trail[trail.length - 1]
+    const home = [P.back[0] + DW / 2, P.back[1] + DH / 2]
+    const land = phase(go, 0.93, 1)
+    mini(pen, mix(x, home[0], land), mix(y, home[1], land), mix(1.5, 1.35, go), 1)
+    // 같은 질문이 다시 오면 이 문서에서 출발한다.
+    const again = phase(time, AGAIN + 0.5, AGAIN + 1.4)
+    if (again > 0 && again < 1) {
+      const p = path(1 - again)
+      const [ax, ay] = p[p.length - 1]
+      mini(pen, ax, ay, 1.7, 1)
+    }
+  }
+
+  /* ---- 에이전트와 질문 ---- */
+
+  function robot(pen, x, y, time, busy, down) {
+    const come = phase(time, 0.1, 0.7)
+    if (come <= 0) return
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(x, y + 1.2 * Math.sin(1.7 * time))
+    if (busy > 0) {
+      pen.fillStyle = rgba(MARK, 0.42 * busy)
+      pen.beginPath()
+      pen.arc(0, -2, 35 + 1.5 * Math.sin(5 * time), 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.scale(0.9, 0.9)
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.moveTo(0, -20)
+    pen.lineTo(0, -27)
+    pen.stroke()
+    pen.fillStyle = rgba(TEAL, 1)
+    pen.beginPath()
+    pen.arc(0, -29, 3, 0, Math.PI * 2)
+    pen.fill()
+    pen.beginPath()
+    pen.roundRect(-25, -20, 50, 38, 10)
+    pen.fill()
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(-19, -13, 38, 22, 7)
+    pen.fill()
+    const blink = Math.sin(time * 1.9) > 0.985 ? 0.15 : 1
+    pen.fillStyle = rgba(INK, 1)
+    for (const ex of [-8, 8]) {
+      pen.beginPath()
+      pen.ellipse(ex, -2 + 3.4 * down, 2.7, 3.6 * blink, 0, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.restore()
+    text(pen, x, y + 33, view.L('AI 에이전트', 'AI agent'), 0.92 * come, { size: 12, weight: 600, align: 'center' })
+  }
+  function question(pen, right, y, time) {
+    const alpha = phase(time, ASK, ASK + 0.5)
+    if (alpha <= 0) return
+    const str = view.L('{A}가 늘면 {B}도 느는가?', 'Does {B} rise with {A}?')
+    const again = lit(time, AGAIN, END + 9)
+    const w = rich(pen, 0, 0, str, 0, { size: 14, weight: 600, draw: false }) + 26
+    const x = right - w
+    const top = y - 17 + 6 * (1 - alpha)
+    pen.save()
+    pen.globalAlpha = alpha
+    halo(pen, [x, top, w, 34], Math.max(lit(time, SEARCH - 0.2, PICK), again), 4, 19)
+    pen.fillStyle = rgba(INK, 1)
+    pen.beginPath()
+    pen.roundRect(x, top, w, 34, 15)
+    pen.fill()
+    pen.beginPath()
+    pen.moveTo(right - 8, top + 11)
+    pen.lineTo(right + 8, top + 17)
+    pen.lineTo(right - 8, top + 23)
+    pen.fill()
+    rich(pen, x + 13, top + 22, str, 1, { size: 14, weight: 600, color: WHITE })
+    pen.restore()
+    // 검색어가 문서 더미로 내려간다.
+    const t = phase(time, SEARCH - 0.1, SEARCH + 0.7)
+    if (t > 0 && t < 1)
+      ['A', 'B'].forEach((key, i) => {
+        pen.save()
+        pen.globalAlpha = 1 - phase(t, 0.7, 1)
+        rich(pen, x + 14 + 70 * i, top + 22 + 90 * t, `{${key}}`, 1, { size: mix(14, 20, t) })
+        pen.restore()
+      })
+  }
+
+  /* ---- 장면 ---- */
+
+  function paint(pen, time, v) {
+    view = v
+    const { L } = view
+    const { W, H, narrow } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    drawWall(pen, time)
+    const rect = wallRect(time)
+    const many = L('위키 문서 1만여 건', '10,000+ wiki pages')
+    text(pen, rect[0], rect[1] - 9, many, narrow ? 1 : 1 - phase(time, PICK, PICK + 0.4), { size: 12.5, weight: 600, color: TEAL })
+    if (!narrow) text(pen, rect[0], rect[1] - 9, L('위키 1만여 건', '10,000+ pages'), phase(time, PICK + 0.9, PICK + 1.3), { size: 12.5, weight: 600, color: TEAL })
+
+    const label = (x, y, str, alpha, color = INK) => text(pen, x, y, str, alpha, { size: 12.5, weight: 600, color })
+    const ranked = phase(time, PICK + 1, PICK + 1.5)
+    label(narrow ? 10 : 142, 103, L('검색 순위 10건', 'Top 10 by search'), ranked)
+    const count = KEEP.filter((i) => time > OPENED[i] + HOLD[i] + 0.2).length
+    const y2 = narrow ? 274 : 103
+    label(P.card[0][0], y2, L(`읽고 남긴 근거 ${count}건`, `Evidence kept: ${count}`), phase(time, OPENED[3] + HOLD[3] + 0.2, OPENED[3] + HOLD[3] + 0.6))
+    const x3 = P.open[0]
+    label(x3, y2, L('펼친 후보', 'Opened page'), phase(time, READ, READ + 0.4) * (1 - phase(time, PDF - 0.1, PDF + 0.2)))
+    label(x3, y2, L('원문 PDF', 'Original PDF'), phase(time, PDF + 0.3, PDF + 0.7) * (1 - phase(time, WRITE - 0.5, WRITE - 0.2)))
+    label(x3, y2, L('종합 문서', 'Synthesis page'), phase(time, WRITE, WRITE + 0.4))
+
+    drawTies(pen, time)
+    drawSeats(pen, time)
+    drawReturn(pen, time)
+    drawPdf(pen, time)
+    drawAnswer(pen, time)
+    drawReading(pen, time)
+    drawMoves(pen, time)
+
+    const rx = narrow ? 302 : 614
+    const busy = Math.max(lit(time, SEARCH, PICK + 0.8), lit(time, READ, PDF + 2.4), lit(time, WRITE, SAVE - 0.5), lit(time, AGAIN + 0.4, END - 0.6))
+    robot(pen, rx, 41, time, busy, phase(time, SEARCH, SEARCH + 0.4))
+    question(pen, rx - 46, 38, time)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 676] : [722, 486]),
+    setup(v) {
+      view = v
+      setup(v)
+      P.font = v.font
+    },
+    paint,
+    caption(time, { L }) {
+      if (time < SEARCH - 0.2) return L('위키에 문서가 만 건 넘게 쌓여 있다. 질문은 A와 B의 관계를 묻는다.', 'The wiki holds more than ten thousand pages. The question asks how A and B are related.')
+      if (time < READ - 0.1) return L('검색은 A와 B라는 단어가 많이 나오는 문서를 위로 올린다. 여기까지는 읽을 후보를 고른 것이다.', 'Search ranks the pages where the words A and B appear most. So far this only picks what to read.')
+      if (time < OPENED[1] - 0.1) return L('1위 문서를 펼친다. A와 B가 가장 많이 나오지만 둘의 관계를 말한 문장은 없다.', 'Open the top page. A and B appear most often here, yet no sentence says how they are related.')
+      if (time < PDF - 0.1) return L('나머지도 펼쳐서 읽는다. 질문한 관계가 문장으로 적혀 있는 문서만 근거로 남는다.', 'The rest are opened and read too. Only pages that state the relation in a sentence are kept as evidence.')
+      if (time < WRITE - 0.3) return L('10위 문서는 결과가 다르고 조건이 비어 있다. 원문 PDF의 표까지 내려가 조건을 확인한다.', 'Page 10 disagrees and its condition is blank. The table in the original PDF supplies it.')
+      if (time < SAVE - 0.2) return L('근거 세 건으로 종합 문서에 답을 적는다. 문장마다 어느 문서에서 왔는지 링크를 붙인다.', 'The answer goes into a synthesis page. Each sentence links to the pages it came from.')
+      return L('답이 적힌 문서는 위키로 돌아간다. 같은 질문이 다시 오면 이 문서부터 읽는다.', 'The page returns to the wiki. When the same question comes again, reading starts here.')
+    },
+    alt: ({ L }) =>
+      L(
+        '위키 문서 1만여 건에서 A와 B라는 단어가 많이 나오는 문서 열 건이 검색 순위대로 놓인다. 에이전트가 한 건씩 펼쳐 읽는다. 1위 문서에는 둘의 관계가 적혀 있지 않고 4위, 6위, 10위 문서에만 적혀 있다. 10위 문서에 없는 조건은 원문 PDF의 표에서 찾는다. 세 건으로 쓴 답이 종합 문서에 적혀 위키로 돌아간다.',
+        'From more than ten thousand wiki pages, the ten that use the words A and B most are ranked. An agent opens each one. The top page does not state how A and B are related; only pages 4, 6 and 10 do. The condition missing from page 10 is found in a table of the original PDF. The answer built from the three is written into a synthesis page and returns to the wiki.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
