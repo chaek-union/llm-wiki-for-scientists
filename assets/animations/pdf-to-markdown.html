@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>논문 PDF가 마크다운 노트가 되는 과정</title>
+</head>
+<body>
+<noscript><img src="pdf-to-markdown.png" alt="논문 PDF에서 만든 마크다운 노트와 종합 문서" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 4장 첫머리. 논문 한 편의 ingest.
+ *
+ * 두 단으로 인쇄된 PDF에서 글줄이 읽는 순서대로 풀려 나와 한 줄기 글이 된다. 그 옆에 빈 마크다운
+ * 노트가 생기고 화면이 노트로 확대된다. 항목 제목이 하나씩 나타날 때마다 PDF에서 근거가 되는
+ * 부분이 밝아지고, 그 글줄이 노트로 건너가 짧은 문장으로 줄어든다. 마지막에 화면이 멀어지면
+ * 노트가 종합 문서와 이어진다. 노란색은 지금 옮겨 가는 부분만 가리킨다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+  const SERIF = "Georgia, 'Times New Roman', serif"
+
+  // 시각(초)
+  const READ = [1.8, 6.7] // 글줄이 풀려 나오는 때
+  const SCAN = [7.1, 8.3] // AI가 추출한 글을 읽는 때
+  const BLANK = 8.3 // 빈 노트가 생기는 때
+  const ZOOM = [9.1, 10.1]
+  const WRITE = 10.2
+  const TOP = 34 // 문서가 시작하는 높이. 그 위에는 파일 이름을 쓴다
+
+  /* ---- 논문 PDF 한 쪽 ---- */
+
+  const PW = 270
+  const PH = 366
+  const page = (() => {
+    const random = seeded(3)
+    const lines = []
+    const heads = []
+    const put = (sec, x, y, w, h = 2.5) => lines.push({ sec, x, y, w, h })
+    const column = (sec, x, y, n) => {
+      for (let i = 0; i < n; i++) put(sec, x, y + 6.3 * i, i === n - 1 ? 111 * (0.35 + 0.4 * random()) : 111 - 3 * random())
+      return y + 6.3 * n
+    }
+    const head = (sec, text, x, y) => heads.push({ sec, text, x, y })
+    put('title', 18, 50, 150)
+    for (let i = 0; i < 4; i++) put('abstract', 18, 62 + 6.3 * i, i === 3 ? 150 : 234 - 4 * random())
+    const L = 18
+    const R = 141
+    head('intro', 'Introduction', L, 104)
+    let y = column('intro', L, 110, 11)
+    head('methods', 'Methods', L, y + 12)
+    y = column('methods', L, y + 18, 19)
+    head('results', 'Results', R, 104)
+    y = column('results', R, 110, 6)
+    const figure = { x: R, y: y + 3, w: 111, h: 46 }
+    y += 54
+    put('caption', R, y, 104)
+    put('caption', R, y + 5.4, 70)
+    const table = { x: R, y: y + 13, w: 111, rows: 4 }
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) lines.push({ sec: 'table', x: R + 3 + 37 * c, y: table.y + 3 + 8 * r, w: c ? 18 : 27, h: 2.5, row: r })
+    y = table.y + 34
+    head('discussion', 'Discussion', R, y + 14)
+    y = column('discussion', R, y + 20, 6)
+    head('refs', 'References', R, y + 11)
+    column('refs', R, y + 17, 4)
+    return { lines, heads, figure, table }
+  })()
+
+  /** 읽는 순서. 왼쪽 단을 끝까지 내려간 뒤 오른쪽 단으로 간다. */
+  const ORDER = ['title', 'abstract', 'intro', 'methods', 'results', 'caption', 'table', 'discussion', 'refs']
+
+  let P
+
+  function setup(view) {
+    const { narrow, L } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 610 : 470
+    const nw = narrow ? 330 : 440
+
+    // 노트의 항목. src는 근거가 있는 PDF의 부분, from은 PDF에서 온 줄의 수
+    const items = [
+      { front: true, dur: 2.7, src: ['title'], rows: [['title: ', L('논문 제목', 'title of the paper')], ['doi: ', L('논문의 고유 번호', 'its identifier')], ['pdf_path: ', 'papers/paper.pdf'], ['text_extractor: ', L('추출 도구', 'tool used')]], from: 2 },
+      { head: 'One-line Summary', dur: 3.4, src: ORDER.filter((s) => s !== 'refs'), rows: [L('무엇을 해서 무엇을 알아냈는지 한 문장', 'What was done and what was found, in one sentence')] },
+      { head: '1. Document Information', dur: 1.9, src: ['title', 'abstract'], rows: [L('연구 대상, 데이터, 설계, 비교 조건', 'Subjects, data, design, comparisons')] },
+      { head: '2. Key Contributions', dur: 1.9, src: ['abstract', 'intro'], rows: [L('기존 지식에 새로 더해진 주장', 'Claims that are new')] },
+      { head: '3. Methodology and Architecture', dur: 3.3, src: ['methods'], rows: [L('- 표본과 데이터', '- Samples and data'), L('- 실험과 분석 단계', '- Experiments and analysis steps'), L('- 평가 방식', '- How it was evaluated')] },
+      { head: '4. Key Results and Benchmarks', dur: 3.5, src: ['results', 'caption', 'table'], figure: true, rows: [L('- 결과의 방향과 크기', '- Direction and size of effects'), L('- 수치와 비교군', '- Numbers and comparison groups'), L('- 불확실성', '- Uncertainty')] },
+      { head: '5. Limitations and Future Work', dur: 3.1, src: ['discussion'], rows: [L('- 저자가 인정한 한계', '- Limits the authors state'), L('- 읽는 사람이 더 찾은 한계', '- Limits the reader adds')], from: 1 },
+      { head: '6. Related Work', dur: 1.7, src: ['intro', 'refs'], rows: [L('선행 연구와의 관계', 'Relation to earlier studies')] },
+      { head: '7. Glossary', dur: 1.7, src: ['methods', 'results'], rows: [L('이해에 꼭 필요한 용어', 'Terms needed to follow it')] },
+      { head: 'Related Papers', dur: 2.1, src: [], rows: [L('[[종합 문서]] 이 논문과의 관계', '[[synthesis page]] how it relates')], link: true },
+    ]
+    let y = 18
+    let t = WRITE
+    for (const item of items) {
+      item.y = y
+      item.at = t
+      item.rate = Math.min(1, item.dur / 2.7)
+      item.rowY = item.rows.map((_, i) => y + (item.front ? 28 + 16 * i : 34 + 17 * i))
+      item.h = item.front ? 34 + 16 * item.rows.length + 10 : 27 + 17 * item.rows.length
+      y += item.h + 9
+      t += item.dur
+    }
+    const nh = y + 6
+    const out = t + 0.1 // 화면이 다시 멀어지는 때
+    const room = narrow ? 338 : H - TOP - 16
+    const far = room / nh // 노트 전체가 보이는 배율
+
+    const pdf = narrow
+      ? { first: [8, TOP, 0.68], write: [88, TOP, 0.645], last: [14, TOP, 0.5] }
+      : { first: [52, TOP, 1.13], write: [16, TOP, 0.86], last: [12, TOP, 0.5] }
+    const near = narrow ? { x: 10, y: 304 } : { x: 268, y: TOP }
+    const small = narrow ? { x: (W - nw * far) / 2, y: 252 } : { x: 164, y: TOP }
+    const born = narrow ? { x: (W - nw * far) / 2, y: 304 } : { x: 408, y: TOP }
+    const syn = narrow ? { x: 164, y: TOP, w: 176, h: 184 } : { x: small.x + nw * far + 42, y: TOP + 74, w: W - (small.x + nw * far + 42) - 14, h: 252 }
+
+    // 추출한 글이 놓이는 자리. PDF의 짧은 두 줄이 한 줄로 이어진다.
+    const roll = narrow ? { x: 206, y: TOP + 4, w: 134, gap: 6.7, font: 7.5 } : { x: 408, y: TOP + 6, w: 262, gap: 9.8, font: 11 }
+    const flow = []
+    let ry = roll.y
+    for (const sec of ORDER) {
+      const head = page.heads.find((h) => h.sec === sec)
+      if (head) {
+        ry += roll.gap * 0.55
+        flow.push({ head, tx: roll.x, ty: ry })
+        ry += roll.gap * 1.15
+      }
+      const own = page.lines.filter((l) => l.sec === sec)
+      if (sec === 'table') {
+        own.forEach((l, i) => flow.push({ line: l, tx: roll.x + (0.02 + 0.33 * (i % 3)) * roll.w, ty: ry + l.row * roll.gap, tw: l.w * (roll.w / 150), cell: i % 3 }))
+        ry += 4 * roll.gap
+        continue
+      }
+      const wide = own[0].w > 140 || sec === 'caption'
+      let x = 0
+      own.forEach((l, i) => {
+        const tw = wide ? (roll.w * l.w) / (sec === 'caption' ? 210 : 234) : (roll.w * l.w) / 226
+        flow.push({ line: l, tx: roll.x + x, ty: ry, tw })
+        x += tw + (roll.w * 3) / 226
+        const last = i === own.length - 1
+        if (last || (sec === 'caption' ? i === 1 : wide || i % 2)) {
+          ry += roll.gap
+          x = 0
+        }
+      })
+    }
+    flow.forEach((f, i) => (f.at = READ[0] + ((READ[1] - READ[0] - 0.7) * i) / (flow.length - 1)))
+    P = { W, H, nw, nh, items, out, far, pdf, near, small, born, syn, roll, rollEnd: ry, flow, narrow, room }
+  }
+
+  const END = 41.5 // P.out(항목을 다 쓴 때)에서 6초 뒤. 종합 문서까지 이어진 모습으로 끝난다
+
+  /* ---- 화면의 위치 ---- */
+
+  const pose = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
+  function pdfPose(time) {
+    const p = P.pdf
+    const go = phase(time, BLANK - 0.3, ZOOM[1])
+    const back = phase(time, P.out, P.out + 1.1)
+    return pose(pose(p.first, p.write, go), p.last, back)
+  }
+
+  function scroll(time) {
+    const view = P.H - P.near.y
+    const goal = (item) => Math.max(0, Math.min(P.nh - view + 14, item.y + item.h / 2 - view * 0.52))
+    let at = 0
+    for (const item of P.items) at = mix(at, goal(item), phase(time, item.at - 0.35, item.at + 0.35))
+    return at
+  }
+  function notePose(time) {
+    const zin = phase(time, ...ZOOM)
+    const back = phase(time, P.out, P.out + 1.1)
+    const z = zin * (1 - back)
+    const rest = back > 0 ? P.small : P.born
+    return { x: mix(rest.x, P.near.x, z), y: mix(rest.y, P.near.y, z) - scroll(time) * z, s: mix(P.far, 1, z), z, top: mix(rest.y, P.near.y, z) }
+  }
+
+  /* ---- 문서 그리기 ---- */
+
+  function sheet(pen, x, y, w, h, s = 1, r = 2) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = 16
+    pen.shadowOffsetY = 4
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r * s)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.16)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r * s)
+    pen.stroke()
+  }
+  function name(pen, text, x, y, alpha, kind) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.font = `600 12.5px ${MONO}`
+    pen.textAlign = 'left'
+    const dot = text.lastIndexOf('.')
+    pen.fillStyle = rgba(INK, 0.95)
+    const stem = dot < 0 ? text : text.slice(0, dot)
+    if (kind === 'plain') pen.font = `600 12.5px ${P.font}`
+    pen.fillText(stem, x, y)
+    if (dot >= 0) {
+      const w = pen.measureText(stem).width
+      const ext = text.slice(dot)
+      pen.fillStyle = '#2d6a6a'
+      pen.fillText(ext, x + w, y)
+    }
+    pen.restore()
+  }
+
+  /** 형광펜 자국. t만큼 왼쪽에서 오른쪽으로 칠한다. */
+  function marker(pen, x, y, w, h, t, alpha) {
+    if (t <= 0 || alpha <= 0) return
+    pen.fillStyle = rgba(MARK, alpha)
+    pen.fillRect(x, y, w * t, h)
+  }
+
+  /** marks는 부분마다 [칠한 정도, 진하기]를 준다. */
+  function drawPdf(pen, [x, y, s], alpha, marks, readAt, noise) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.translate(x, y)
+    pen.scale(s, s)
+    sheet(pen, 0, 0, PW, PH)
+    const mark = (sec) => marks[sec] || [0, 0]
+    pen.textAlign = 'left'
+    // 학술지 이름과 쪽 번호
+    pen.fillStyle = rgba(INK, 0.55)
+    pen.font = `italic 8px ${SERIF}`
+    pen.fillText('Journal name', 18, 17)
+    pen.fillRect(18, 21, 234, 0.6)
+    pen.textAlign = 'right'
+    pen.fillText('Vol. 1', 252, 17)
+    pen.textAlign = 'center'
+    pen.fillText('616', PW / 2, PH - 8)
+    pen.textAlign = 'left'
+    marker(pen, 15, 28, 190, 26, ...mark('title'))
+    pen.fillStyle = rgba(INK, 1)
+    pen.font = `700 16px ${SERIF}`
+    pen.fillText('Title of the paper', 18, 42)
+    for (const h of page.heads) {
+      marker(pen, h.x - 3, h.y - 9, 117, 13, ...mark(h.sec))
+      pen.fillStyle = rgba(INK, 1)
+      pen.font = `700 10.5px ${SERIF}`
+      pen.fillText(h.text, h.x, h.y)
+    }
+    for (const l of page.lines) {
+      marker(pen, l.x - 3, l.y - 2, l.sec === 'table' ? 37 : l.sec === 'abstract' ? 240 : Math.min(117, l.w + 6), 6.4, ...mark(l.sec))
+      pen.fillStyle = rgba(INK, l.sec === 'refs' ? 0.26 : 0.4)
+      pen.fillRect(l.x, l.y, l.w, l.h)
+    }
+    // 그림
+    const f = page.figure
+    marker(pen, f.x - 3, f.y - 3, f.w + 6, f.h + 6, ...mark('figure'))
+    pen.fillStyle = '#eef2f2'
+    pen.fillRect(f.x, f.y, f.w, f.h)
+    pen.fillStyle = rgba([45, 106, 106], 0.75)
+    ;[14, 22, 18, 31, 36].forEach((v, i) => pen.fillRect(f.x + 12 + 19 * i, f.y + f.h - 5 - v, 11, v))
+    pen.fillStyle = rgba(INK, 0.6)
+    pen.fillRect(f.x + 6, f.y + f.h - 5, f.w - 12, 0.8)
+    // 표
+    const t = page.table
+    for (const at of [0, 8.6, 32.5]) pen.fillRect(t.x, t.y + at - 0.6, t.w, 0.7)
+    if (readAt) {
+      pen.fillStyle = rgba(MARK, 0.85)
+      pen.globalCompositeOperation = 'multiply'
+      pen.fillRect(readAt.x - 3, readAt.y - 2.4, readAt.w + 6, readAt.h + 4.6)
+    }
+    pen.restore()
+    if (noise > 0 && noise < 1) {
+      // 본문이 아닌 글자는 따라가지 못하고 떨어진다.
+      const fall = noise * noise
+      pen.save()
+      pen.globalAlpha = 1 - phase(noise, 0.55, 1)
+      pen.fillStyle = rgba(INK, 0.75)
+      pen.font = `italic ${8 * s}px ${SERIF}`
+      for (const [text, px, py, turn] of [['Journal name', 18, 17, 0.5], ['Vol. 1', 230, 17, -0.6], ['616', PW / 2 - 6, PH - 8, 0.8]]) {
+        pen.save()
+        pen.translate(x + (px + 10 * noise) * s, y + (py + 46 * fall) * s)
+        pen.rotate(turn * noise)
+        pen.fillText(text, 0, 0)
+        pen.restore()
+      }
+      pen.restore()
+    }
+  }
+
+  /* ---- 추출한 글 ---- */
+
+  function drawFlow(pen, time, from) {
+    const gone = phase(time, BLANK, BLANK + 0.5)
+    if (time < READ[0] || gone >= 1) return
+    const [px, py, s] = from
+    pen.save()
+    pen.globalAlpha = 1 - gone
+    const { roll } = P
+    const scan = clamp((time - SCAN[0]) / (SCAN[1] - SCAN[0]))
+    if (scan > 0 && scan < 1) {
+      // AI가 위에서 아래로 읽는다.
+      const at = mix(roll.y - 8, P.rollEnd, scan)
+      const band = pen.createLinearGradient(0, at - 46, 0, at + 6)
+      band.addColorStop(0, rgba(MARK, 0))
+      band.addColorStop(1, rgba(MARK, 0.65))
+      pen.fillStyle = band
+      const y0 = Math.max(roll.y - 10, at - 46)
+      pen.fillRect(roll.x - 8, y0, roll.w + 16, at + 6 - y0)
+    }
+    for (const f of P.flow) {
+      const t = (time - f.at) / 0.75
+      if (t <= 0) continue
+      const e = phase(t, 0, 1)
+      const src = f.head ? [px + f.head.x * s, py + f.head.y * s] : [px + f.line.x * s, py + f.line.y * s]
+      const lift = -16 * Math.sin(Math.PI * e)
+      const x = mix(src[0], f.tx, e)
+      const y = mix(src[1], f.ty, e) + lift
+      const warm = 1 - phase(t, 0.7, 1.5)
+      if (f.head) {
+        const size = mix(10.5 * s, roll.font, e)
+        pen.font = `600 ${size}px ${MONO}`
+        pen.textAlign = 'left'
+        pen.fillStyle = rgba(blend(INK, DEEP, warm), 1)
+        pen.fillText((e > 0.6 ? '# ' : '') + f.head.text, x, y + mix(0, roll.font * 0.45, e))
+      } else {
+        pen.fillStyle = rgba(blend(INK, DEEP, warm), mix(0.42, 0.95, warm))
+        pen.fillRect(x, y, mix(f.line.w * s, f.tw, e), mix(2.5 * s, P.narrow ? 2 : 2.8, e))
+        if (f.cell !== undefined && e > 0.95) {
+          pen.fillStyle = rgba(INK, 0.5)
+          pen.fillRect(f.tx - 5, y - 2.4, 0.8, P.narrow ? 6 : 7.5)
+          if (f.cell === 2) pen.fillRect(f.tx + roll.w * 0.3, y - 2.4, 0.8, P.narrow ? 6 : 7.5)
+        }
+      }
+    }
+    pen.restore()
+  }
+
+  /* ---- 마크다운 노트 ---- */
+
+  function wipe(pen, x, y, text, t, draw) {
+    if (t <= 0) return
+    pen.save()
+    if (t < 1) {
+      pen.beginPath()
+      pen.rect(x - 2, y - 15, (pen.measureText(text).width + 6) * t, 22)
+      pen.clip()
+    }
+    draw()
+    pen.restore()
+  }
+
+  const rowStart = (item, i) => item.at + (item.src.length ? 1.05 + 0.32 * i : 0.7) * item.rate
+
+  function drawNote(pen, time, view) {
+    const alpha = phase(time, BLANK, BLANK + 0.5)
+    if (alpha <= 0) return
+    const n = notePose(time)
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.beginPath()
+    pen.rect(0, n.top - 1, P.W, P.H)
+    pen.clip()
+    pen.translate(n.x, n.y + 14 * (1 - alpha))
+    pen.scale(n.s, n.s)
+    sheet(pen, 0, 0, P.nw, P.nh, 1, 3)
+    pen.textAlign = 'left'
+    const linked = P.out + 2.1
+    for (const item of P.items) {
+      const t = time - item.at
+      if (t < 0) break
+      const typed = clamp(t / (0.4 * item.rate))
+      if (item.front) {
+        pen.font = `400 12.5px ${MONO}`
+        pen.fillStyle = rgba(INK, 0.5 * typed)
+        pen.fillText('---', 20, item.y + 10)
+        pen.fillText('---', 20, item.y + 28 + 16 * item.rows.length)
+      } else {
+        const y = item.y + 13
+        pen.font = `600 14.5px ${view.font}`
+        const text = `## ${item.head}`
+        wipe(pen, 20, y, text, typed, () => {
+          pen.fillStyle = 'rgba(45,106,106,0.6)'
+          pen.fillText('##', 20, y)
+          pen.fillStyle = rgba(INK, 1)
+          pen.fillText(item.head, 20 + pen.measureText('## ').width, y)
+        })
+      }
+      item.rows.forEach((row, i) => {
+        const begin = item.link ? linked : rowStart(item, i)
+        const w = clamp((time - begin) / (item.link ? 0.6 : 0.55 * item.rate))
+        const y = item.rowY[i]
+        const x = item.front ? 20 : 24
+        const keyed = Array.isArray(row)
+        pen.font = keyed ? `400 12px ${MONO}` : `400 13px ${view.font}`
+        const text = keyed ? row.join('') : row
+        const width = pen.measureText(text).width
+        const fresh = item.link ? 1 : 1 - phase(time, begin + 0.7, begin + 1.5)
+        if (w > 0 && fresh > 0) marker(pen, x - 3, y - 11.5, width + 6, 15.5, w, 0.6 * fresh)
+        wipe(pen, x, y, text, w, () => {
+          if (keyed) {
+            pen.fillStyle = '#2d6a6a'
+            pen.fillText(row[0], x, y)
+            pen.fillStyle = rgba(INK, 0.95)
+            pen.fillText(row[1], x + pen.measureText(row[0]).width, y)
+          } else {
+            pen.fillStyle = rgba(INK, 0.95)
+            pen.fillText(row, x, y)
+          }
+        })
+      })
+      // 비어 있는 항목에서 커서만 깜박인다.
+      if (item.link && time < linked && t > 0.5) {
+        pen.fillStyle = rgba(INK, 0.75 * (Math.sin(7 * time) > -0.2 ? 1 : 0))
+        pen.fillRect(24, item.rowY[0] - 11, 1.4, 14)
+      }
+    }
+    pen.restore()
+    // 위로 넘어간 글은 서서히 사라진다.
+    const over = clamp((n.top - n.y) / 12)
+    if (over > 0) {
+      const fade = pen.createLinearGradient(0, n.top, 0, n.top + 16)
+      fade.addColorStop(0, 'rgba(255,255,255,1)')
+      fade.addColorStop(1, 'rgba(255,255,255,0)')
+      pen.save()
+      pen.globalAlpha = over
+      pen.fillStyle = fade
+      pen.fillRect(n.x + 1, n.top - 1, P.nw * n.s - 2, 17)
+      pen.restore()
+    }
+  }
+
+  /* ---- PDF에서 노트로 ---- */
+
+  function marksAt(time) {
+    const marks = {}
+    for (const item of P.items) {
+      const t = (time - item.at) / item.rate
+      if (t < 0 || time > item.at + item.dur + 0.3) continue
+      const alpha = 0.78 * (1 - phase(time, item.at + item.dur - 0.45, item.at + item.dur + 0.05))
+      item.src.forEach((sec, i) => {
+        const sweep = phase(t, 0.15 + (0.5 * i) / item.src.length, 0.55 + (0.5 * i) / item.src.length)
+        if (!marks[sec] || marks[sec][1] < alpha) marks[sec] = [sweep, alpha]
+      })
+      if (item.figure) marks.figure = [phase(t, 0.35, 0.75), alpha]
+    }
+    return marks
+  }
+
+  function drawCarry(pen, time) {
+    const [px, py, s] = pdfPose(time)
+    const n = notePose(time)
+    pen.save()
+    pen.beginPath()
+    pen.rect(0, 0, P.W, P.H)
+    pen.clip()
+    for (const item of P.items) {
+      const t = (time - item.at) / item.rate
+      if (!item.src.length || t < 0.4 || time > item.at + item.dur) continue
+      const all = page.lines.filter((l) => item.src.includes(l.sec))
+      const count = Math.min(item.src.length > 4 ? 26 : 15, all.length)
+      const rows = item.from || item.rows.length
+      for (let i = 0; i < count; i++) {
+        const l = all[Math.floor((i * all.length) / count)]
+        const r = Math.min(rows - 1, Math.floor((i * rows) / count))
+        const go = clamp((t - 0.5 - 0.32 * r - (0.3 * (i % Math.ceil(count / rows))) / Math.ceil(count / rows)) / 0.75)
+        if (go <= 0 || go >= 1) continue
+        const e = phase(go, 0, 1)
+        const slot = (i % Math.ceil(count / rows)) / Math.ceil(count / rows)
+        const tx = n.x + (24 + slot * 190) * n.s
+        const ty = n.y + (item.rowY[r] - 5) * n.s
+        const x = mix(px + l.x * s, tx, e)
+        const y = mix(py + l.y * s, ty, e) - 20 * Math.sin(Math.PI * e)
+        pen.fillStyle = rgba(DEEP, 0.9 * (1 - phase(go, 0.82, 1)) * phase(go, 0, 0.12))
+        pen.fillRect(x, y, mix(l.w * s, 14, e), mix(2.5 * s, 2.6, e))
+      }
+    }
+    pen.restore()
+  }
+
+  /* ---- 종합 문서 ---- */
+
+  function drawSynthesis(pen, time, view) {
+    const t = time - P.out - 0.5
+    const alpha = phase(t, 0, 0.8)
+    if (alpha <= 0) return
+    const { x, y, w, h } = P.syn
+    const link = P.items[P.items.length - 1]
+    const n = notePose(time)
+    pen.save()
+    pen.globalAlpha = alpha
+    const top = y + 12 * (1 - alpha)
+    sheet(pen, x, top, w, h, 1, 3)
+    const pad = 14
+    const inner = w - 2 * pad
+    pen.textAlign = 'left'
+    pen.fillStyle = 'rgba(45,106,106,0.6)'
+    pen.font = `600 13px ${view.font}`
+    pen.fillText('#', x + pad, top + 24)
+    pen.fillStyle = rgba(INK, 1)
+    pen.fillText(view.L('지금까지 알려진 내용', 'What is known so far'), x + pad + 13, top + 24)
+    const bars = (from, list) => list.forEach((v, i) => {
+      pen.fillStyle = rgba(INK, 0.24)
+      pen.fillRect(x + pad, from + 9 * i, inner * v, 3)
+    })
+    const first = P.narrow ? [1, 0.96, 0.7] : [1, 0.96, 0.99, 0.93, 0.62]
+    bars(top + 38, first)
+    // 새 문장이 들어갈 자리가 벌어진다.
+    const open = phase(t, 1.9, 2.4)
+    const at = top + 38 + 9 * first.length + 5
+    const lines = view.L(['이 논문이 더하거나', '바꾼 내용'], ['What this paper', 'adds or changes'])
+    pen.font = `600 12.5px ${view.font}`
+    lines.forEach((text, i) => {
+      const go = clamp((t - 2.4 - 0.4 * i) / 0.45)
+      marker(pen, x + pad - 3, at + 17 * i, pen.measureText(text).width + 6, 16, go, 0.7)
+      wipe(pen, x + pad, at + 12 + 17 * i, text, go, () => {
+        pen.fillStyle = rgba(INK, 1)
+        pen.fillText(text, x + pad, at + 12 + 17 * i)
+      })
+    })
+    bars(at + 42 * open, P.narrow ? [0.98, 0.6] : [0.98, 1, 0.94, 0.45])
+    const foot = top + h - 32
+    pen.font = `600 11.5px ${view.font}`
+    pen.fillStyle = rgba(INK, 0.9)
+    pen.fillText('Related Pages', x + pad, foot)
+    const tag = '[[paper]]'
+    pen.font = `400 11.5px ${MONO}`
+    const back = clamp((t - 3.3) / 0.4)
+    marker(pen, x + pad - 3, foot + 6, pen.measureText(tag).width + 6, 15, back, 0.6)
+    wipe(pen, x + pad, foot + 17, tag, back, () => {
+      pen.fillStyle = '#2d6a6a'
+      pen.fillText(tag, x + pad, foot + 17)
+    })
+    // 노트의 마지막 항목과 종합 문서를 잇는 선
+    const grow = phase(t, 1.1, 1.8)
+    if (grow > 0) {
+      const a = P.narrow ? [n.x + P.nw * n.s, n.y + (link.rowY[0] - 5) * n.s] : [n.x + P.nw * n.s - 6, n.y + (link.rowY[0] - 5) * n.s]
+      const b = P.narrow ? [x + w - 26, y + h] : [x, foot + 12]
+      const c = P.narrow ? [[a[0] + 44, a[1] - 10], [b[0], b[1] + 90]] : [[a[0] + 26, a[1]], [b[0] - 26, b[1]]]
+      pen.strokeStyle = rgba(DEEP, 0.95)
+      pen.lineWidth = 2
+      const len = 520
+      pen.setLineDash([len * grow, len])
+      pen.beginPath()
+      pen.moveTo(...a)
+      pen.bezierCurveTo(...c[0], ...c[1], ...b)
+      pen.stroke()
+      pen.setLineDash([])
+      pen.fillStyle = rgba(DEEP, 1)
+      for (const [p, on] of [[a, grow > 0.02], [b, grow > 0.98]]) {
+        if (!on) continue
+        pen.beginPath()
+        pen.arc(...p, 3.2, 0, Math.PI * 2)
+        pen.fill()
+      }
+    }
+    pen.restore()
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 610] : [722, 470]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint(pen, time, view) {
+      const { W, H } = P
+      pen.globalAlpha = 1
+      pen.globalCompositeOperation = 'source-over'
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, W, H)
+      const come = phase(time, 0, 0.8)
+      const at = pdfPose(time)
+      const seat = [at[0], at[1] + 22 * (1 - come), at[2]]
+      const reading = P.flow.findLast((f) => f.at <= time)
+      const spot = reading && time < READ[1] - 0.6 ? (reading.head ? { x: reading.head.x, y: reading.head.y - 8, w: 60, h: 9 } : reading.line) : null
+      drawPdf(pen, seat, come, marksAt(time), spot, (time - READ[0] - 0.2) / 1.7)
+      drawFlow(pen, time, seat)
+      drawNote(pen, time, view)
+      drawCarry(pen, time)
+      drawSynthesis(pen, time, view)
+
+      const n = notePose(time)
+      name(pen, 'paper.pdf', at[0] + 1, at[1] - 10, come)
+      const raw = phase(time, READ[0] + 0.3, READ[0] + 0.9) * (1 - phase(time, BLANK - 0.2, BLANK + 0.1))
+      name(pen, view.L('추출한 글', 'Extracted text'), P.roll.x, TOP - 10, raw, 'plain')
+      name(pen, 'paper.md', n.x + 1, n.top - 10, phase(time, BLANK + 0.2, BLANK + 0.6))
+      name(pen, view.L('종합 문서', 'Synthesis page'), P.syn.x + 1, P.syn.y - 10, phase(time, P.out + 0.7, P.out + 1.2), 'plain')
+    },
+    caption(time, { L }) {
+      const at = (i) => P.items[i].at
+      if (time < READ[0]) return L('논문은 PDF로 들어온다. 사람이 보는 인쇄 지면이라 두 단의 글과 그림, 쪽 번호가 한데 놓여 있다.', 'A paper arrives as a PDF. It is a printed page, with two columns, figures and page numbers side by side.')
+      if (time < SCAN[0]) return L('추출기가 글자를 읽는 순서대로 이어 한 줄기 글로 만든다. 학술지 이름과 쪽 번호는 뺀다.', 'An extractor joins the text in reading order. The journal name and page number are dropped.')
+      if (time < WRITE) return L('AI가 이 글을 끝까지 읽고 마크다운 노트를 쓴다. 노트의 이름은 PDF와 같다.', 'AI reads all of it and writes a Markdown note. The note takes the same name as the PDF.')
+      if (time < at(1)) return L('맨 위에는 논문의 신원과 원본 PDF의 위치, 추출 도구를 적는다.', 'The top records what the paper is, where the PDF is and which tool extracted it.')
+      if (time < at(2)) return L('논문 전체를 한 문장으로 줄인다.', 'The whole paper is reduced to one sentence.')
+      if (time < at(4)) return L('무엇에 관한 연구인지 적고, 새로 더해진 주장을 고른다.', 'What the study is about comes next, then the claims that are new.')
+      if (time < at(5)) return L('방법에서는 표본과 분석 단계, 평가 방식을 뽑는다.', 'From the methods come the samples, the analysis steps and the evaluation.')
+      if (time < at(6)) return L('결과는 본문과 그림, 표에서 찾는다. 방향만 적지 않고 크기와 수치도 적는다.', 'Results come from the text, figures and tables, with sizes and numbers as well as direction.')
+      if (time < at(7)) return L('저자가 인정한 한계와 읽는 사람이 더 찾은 한계를 나누어 적는다.', 'Limits the authors state are kept apart from limits the reader adds.')
+      if (time < at(9)) return L('선행 연구와의 관계, 꼭 필요한 용어를 적는다.', 'Relations to earlier studies and the necessary terms follow.')
+      if (time < P.out) return L('마지막 항목은 PDF에서 오지 않는다. 종합 문서와 이을 때 채운다.', 'The last item does not come from the PDF. It is filled when the note is linked.')
+      return L('노트와 종합 문서를 서로 잇고, 종합 문서에는 이 논문이 더하거나 바꾼 내용을 적는다. 원본 PDF는 그대로 남는다.', 'The note and the synthesis page are linked, and the page records what this paper adds or changes. The PDF stays as it was.')
+    },
+    alt: ({ L }) =>
+      L(
+        '두 단으로 인쇄된 논문 PDF에서 글이 읽는 순서대로 풀려 나온다. 그 글을 바탕으로 마크다운 노트의 항목이 하나씩 채워진다. 완성된 노트는 종합 문서와 이어지고 종합 문서에 새 문장이 들어간다.',
+        'Text flows out of a two-column PDF in reading order. The sections of a Markdown note are filled from it one by one. The finished note is linked to a synthesis page, which gains a new sentence.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
