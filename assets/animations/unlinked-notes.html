@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>연결하지 않은 노트와 연결한 노트</title>
+</head>
+<body>
+<noscript><img src="unlinked-notes.png" alt="노트를 쌓기만 한 위키와 종합 문서에 연결한 위키의 비교" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 4장 Step 4. 종합 문서에 연결하지 않은 노트(synthesis-orphan).
+ * 두 위키는 같은 종합 문서에서 시작하고 같은 논문 세 편과 같은 질문을 받는다.
+ * 다른 것은 노트를 종합 문서에 연결했는지 하나다. 청록색은 논문들 사이에서 내린 판단이다.
+ * 실선은 종합 문서에 적힌 판단, 점선은 대화 안에만 있는 판단이다.
+ */
+(() => {
+  const { COLOR, mix, phase, fade, box, text } = draw
+
+  // 한 칸의 크기와 자리
+  const W = 230
+  const H = 240
+  const DOC = { y: 22, h: 60, line: [54, 72] }
+  const NOTE = { y: 120, h: 38, w: 70, step: 80 }
+  const CHAT = { y: 168, h: 71 }
+
+  // 시작 시각(초)
+  const PAPER = [2, 5.2, 8.8]
+  const ASK = [13, 22.4]
+  const CLOSE = 6.4 // 질문한 뒤 대화가 끝날 때까지
+  const LEFT = 30.4
+  const END = 32
+
+  const NOTES = [
+    { who: ['어린 생쥐', 'Young mice'], what: ['기억력 향상', 'Memory up'], tag: ['강화', 'Supports'] },
+    { who: ['늙은 생쥐', 'Old mice'], what: ['변화 없음', 'No change'], tag: ['범위 좁힘', 'Narrows'] },
+    { who: ['어린 생쥐', 'Young mice'], what: ['7일 지속', '7-day effect'], tag: ['대체', 'Replaces'] },
+  ]
+  const noteX = (i) => i * NOTE.step
+  const middle = (i) => noteX(i) + NOTE.w / 2
+
+  /** 노트 i의 링크, 관계, 문장 수정이 시작되는 시각 */
+  const link = (i) => PAPER[i] + 0.8
+  const edit = (i) => PAPER[i] + 1.7
+
+  const tspan = (content, color, extra = '') => `<tspan fill="${color}" ${extra}>${content}</tspan>`
+  const typed = (word, p) => word.slice(0, Math.round(word.length * p))
+  const cite = (n, on) => (on ? tspan(`[${n}]`, COLOR.accent, 'font-size="9"') : '')
+
+  function docPage(time, linked, { L, width }, reading) {
+    const narrow = linked ? phase(time, edit(1), edit(1) + 0.7) : 0
+    const strike = linked && time >= edit(2)
+    const longer = linked ? phase(time, edit(2) + 0.4, edit(2) + 1) : 0
+    const young = tspan(typed(L('어린 ', 'young '), narrow), COLOR.accent, 'font-weight="600"')
+    const old = tspan(L('하루', 'one day'), strike ? COLOR.dim : COLOR.ink, strike ? 'text-decoration="line-through"' : '')
+    const week = tspan(typed(L(' 7일', ' 7 days'), longer), COLOR.accent, 'font-weight="600"')
+    const first = L(`${young}생쥐의 기억력을 높인다 `, `Improves memory in ${young}mice `) + cite(1, linked && time >= edit(0)) + cite(2, linked && time >= edit(1))
+    const second = L(`효과는 ${old}${week} 동안 이어진다 `, `Effect lasts for ${old}${week} `) + cite(3, linked && time >= edit(2) + 0.6)
+    const length = width(L('어린 생쥐의 기억력을 높인다 [1][2]', 'Improves memory in young mice [1][2]'), 11) + 6
+    return (
+      box(0, DOC.y, W, DOC.h, { stroke: linked && narrow ? COLOR.accent : COLOR.edge }) +
+      fade(reading, box(6, DOC.line[0] - 12, length, 16, { fill: COLOR.tint, r: 3 })) +
+      text(10, DOC.y + 15, L('종합 문서: 약물 A', 'Synthesis page: drug A'), { size: 9.5, fill: COLOR.soft }) +
+      text(10, DOC.line[0], first, { size: 11 }) +
+      text(10, DOC.line[1], second, { size: 11 })
+    )
+  }
+
+  function noteCards(time, { L }, used) {
+    return NOTES.map((n, i) => {
+      const p = phase(time, PAPER[i], PAPER[i] + 0.6)
+      return fade(
+        p,
+        `<g transform="translate(0 ${(14 * (1 - p)).toFixed(1)})">` +
+          box(noteX(i), NOTE.y, NOTE.w, NOTE.h, { fill: COLOR.pale, stroke: used(i) > 0.5 ? COLOR.accent : COLOR.edge, line: used(i) > 0.5 ? 1.6 : 1 }) +
+          text(noteX(i) + 5, NOTE.y + 11, i + 1, { size: 8.5, fill: COLOR.soft }) +
+          text(middle(i) + L(0, 5), NOTE.y + 17, L(...n.who), { size: 10, anchor: 'middle' }) +
+          text(middle(i), NOTE.y + 31, L(...n.what), { size: 10, anchor: 'middle', weight: 600 }) +
+          '</g>'
+      )
+    }).join('')
+  }
+
+  /** 양방향 링크와 관계 이름 */
+  function links(time, { L, width }, used) {
+    const top = DOC.y + DOC.h + 2
+    const bottom = NOTE.y - 2
+    return NOTES.map((n, i) => {
+      const grow = phase(time, link(i), link(i) + 0.6)
+      if (grow <= 0) return ''
+      const x = middle(i)
+      const y = mix(bottom, top, grow)
+      const head = (at, d) => `M${x - 3} ${at + d}L${x} ${at}L${x + 3} ${at + d}`
+      const name = L(...n.tag)
+      const w = width(name, 10, 600) + 8
+      return (
+        `<path d="M${x} ${bottom}V${y}${head(y, 4)}${head(bottom, -4)}" fill="none" stroke="${COLOR.accent}" stroke-width="${mix(1.2, 2.2, used(i))}" stroke-linecap="round" stroke-linejoin="round"/>` +
+        fade(phase(time, link(i) + 0.5, link(i) + 0.9), box(x - w / 2, 94, w, 14, { r: 2 }) + text(x, 104.5, name, { size: 10, fill: COLOR.accent, anchor: 'middle', weight: 600 }))
+      )
+    }).join('')
+  }
+
+  /** 대화 한 번. 읽은 것이 제자리에서 대화 안으로 내려오고 답이 나온다. */
+  function chat(time, round, linked, { L, width }) {
+    const t = time - ASK[round]
+    const shown = phase(t, 0, 0.4) * (1 - phase(t, CLOSE, CLOSE + 0.7))
+    if (shown <= 0) return ''
+    const question = L('늙은 생쥐도 기억력이 좋아지나?', 'Does it help old mice?')
+    const qw = width(question, 10) + 14
+    const reads = linked
+      ? [{ name: L('종합 문서', 'Synthesis page'), x: 60, y: DOC.y + 20, at: 1.2 }, { name: L('노트 2', 'Note 2'), x: middle(1) - 18, y: NOTE.y + 10, at: 2 }]
+      : NOTES.map((_, i) => ({ name: L(`노트 ${i + 1}`, `Note ${i + 1}`), x: middle(i) - 18, y: NOTE.y + 10, at: 1.2 + 0.6 * i }))
+    let x = L(36, 38)
+    const y = CHAT.y + 27
+    const chips = reads
+      .map((r) => {
+        const go = phase(t, r.at, r.at + 0.7)
+        const w = width(r.name, 9.5) + 10
+        const at = [mix(r.x, x, go), mix(r.y, y, go)]
+        x += w + 5
+        return fade(phase(t, r.at, r.at + 0.2), box(at[0], at[1], w, 15, { stroke: COLOR.dim, r: 3 }) + text(at[0] + w / 2, at[1] + 11, r.name, { size: 9.5, anchor: 'middle' }))
+      })
+      .join('')
+    const answer = L('아니다. 어린 생쥐에서만 좋아졌다.', 'No. Only young mice improved.')
+    const aw = width(answer, 10.5, 600) + 16
+    const ready = linked ? 2.8 : 3.6
+    return fade(
+      shown,
+      box(0, CHAT.y, W, CHAT.h, { fill: COLOR.pale, stroke: COLOR.edge, r: 6 }) +
+        text(8, CHAT.y + 16, L(`대화 ${round + 1}`, `Chat ${round + 1}`), { size: 9.5, fill: COLOR.soft }) +
+        box(W - qw - 6, CHAT.y + 5, qw, 16, { fill: '#e6e9ec', r: 8 }) +
+        text(W - qw / 2 - 6, CHAT.y + 16.5, question, { size: 10, anchor: 'middle' }) +
+        fade(phase(t, 0.9, 1.2), text(8, y + 11, L('읽음', 'Read'), { size: 9.5, fill: COLOR.soft })) +
+        chips +
+        fade(
+          phase(t, ready, ready + 0.4),
+          box(6, CHAT.y + 47, aw, 18, { stroke: COLOR.accent, dash: linked ? '' : '3 2.5', r: 9, line: 1.2 }) +
+            text(6 + aw / 2, CHAT.y + 59.7, answer, { size: 10.5, fill: COLOR.accent, anchor: 'middle', weight: 600 })
+        )
+    )
+  }
+
+  /** 두 대화가 끝난 뒤 위키에 남은 것 */
+  function remains(time, linked, { L }) {
+    const rows = linked
+      ? [L('노트 3개, 링크 3개', '3 notes, 3 links'), L('종합 문서: 두 문장을 고침', 'Synthesis page: two sentences revised')]
+      : [L('노트 3개, 링크 없음', '3 notes, no links'), L('종합 문서: 처음 문장 그대로', 'Synthesis page: unchanged')]
+    const verdict = linked ? L('판단: 종합 문서에 남음', 'Judgement: kept on the page') : L('판단: 남지 않음', 'Judgement: lost')
+    return fade(
+      phase(time, LEFT, LEFT + 0.6),
+      text(0, CHAT.y + 14, L('대화가 끝난 뒤 남은 것', 'What is left after the chats'), { size: 9.5, fill: COLOR.soft }) +
+        rows.map((r, i) => text(0, CHAT.y + 31 + 16 * i, r)).join('') +
+        text(0, CHAT.y + 63, verdict, { weight: 600, fill: linked ? COLOR.accent : COLOR.ink })
+    )
+  }
+
+  function wiki(time, linked, view) {
+    /** 대화에서 그 자료를 읽고 있는 정도 */
+    const during = (from) =>
+      Math.max(...ASK.map((a) => phase(time, a + from, a + from + 0.3) * (1 - phase(time, a + CLOSE, a + CLOSE + 0.6))))
+    const used = (i) => (linked ? (i === 1 ? during(2) : 0) : during(1.2 + 0.6 * i))
+    const title = linked ? view.L('종합 문서에 연결한 위키', 'Notes linked to the synthesis page') : view.L('노트를 쌓기만 한 위키', 'Notes only piled up')
+    return (
+      text(0, 12, title, { size: 12, weight: 600 }) +
+      docPage(time, linked, view, linked ? during(1) : 0) +
+      (linked ? links(time, view, used) : fade(phase(time, PAPER[2] + 1.2, PAPER[2] + 1.8), text(W / 2, 104.5, view.L('연결 없음', 'No links'), { size: 10, fill: COLOR.soft, anchor: 'middle' }))) +
+      noteCards(time, view, used) +
+      ASK.map((_, round) => chat(time, round, linked, view)).join('') +
+      remains(time, linked, view)
+    )
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [W + 4, 2 * H + 22] : [2 * W + 24, H + 2]),
+    draw(time, view) {
+      const second = view.narrow ? `2 ${H + 20}` : `${W + 22} 1`
+      return `<g transform="translate(2 1)">${wiki(time, false, view)}</g><g transform="translate(${second})">${wiki(time, true, view)}</g>`
+    },
+    caption(time, { L }) {
+      if (time < PAPER[0]) return L('두 위키의 종합 문서는 처음에 똑같다. 여기에 같은 논문 세 편을 넣는다.', 'Both wikis start with the same synthesis page. The same three papers are added to each.')
+      if (time < PAPER[1]) return L('첫 논문은 기존 주장을 강화한다. 연결한 위키는 링크 옆에 그 관계를 적는다.', 'The first paper supports the claim. The linked wiki writes this relation next to the link.')
+      if (time < PAPER[2]) return L('둘째 논문은 주장의 범위를 좁힌다. 연결한 위키에서는 종합 문서의 문장도 바뀐다.', 'The second paper narrows the claim. In the linked wiki, the sentence on the synthesis page changes too.')
+      if (time < ASK[0]) return L('셋째 논문은 예전 값을 대체한다. 쌓기만 한 위키의 종합 문서는 처음 문장 그대로다.', 'The third paper replaces an old value. In the other wiki, the synthesis page still says what it said at the start.')
+      if (time < ASK[0] + CLOSE) return L('같은 질문을 한다. 쌓기만 한 위키는 노트를 모두 꺼내 비교하고 연결한 위키는 고쳐 둔 문장에서 답한다.', 'Both get the same question. One compares all its notes again. The other answers from the revised sentence.')
+      if (time < ASK[1]) return L('대화가 끝나면 답도 사라진다. 쌓기만 한 위키에는 방금 내린 판단이 남지 않는다.', 'The answer goes when the chat ends. Without links, the judgement just made is gone with it.')
+      if (time < LEFT) return L('며칠 뒤 같은 질문을 한다. 쌓기만 한 위키는 노트를 비교하는 일부터 다시 한다.', 'A few days later, the same question comes back. Without links, the comparison starts over.')
+      return L('노트 세 개는 양쪽이 똑같다. 논문들 사이의 판단은 종합 문서에 연결한 위키에만 남아 있다.', 'Both wikis hold the same three notes. Only the linked one has kept the judgement about how the papers relate.')
+    },
+    note: ({ L }) => L('약물 A와 실험 결과는 설명을 위해 만든 가상의 예다.', 'Drug A and its results are made up for this explanation.'),
+    alt: ({ L }) =>
+      L(
+        '같은 노트 세 개를 가진 두 위키의 비교. 쌓기만 한 위키는 종합 문서가 그대로이고 판단이 대화와 함께 사라진다. 종합 문서에 연결한 위키는 고친 문장과 링크에 판단이 남는다.',
+        'Two wikis with the same three notes. Without links, the synthesis page stays the same and the judgement disappears with the chat. With links, the judgement stays in the revised sentences.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
