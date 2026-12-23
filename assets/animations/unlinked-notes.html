@@ -6,193 +6,428 @@
 <title>연결하지 않은 노트와 연결한 노트</title>
 </head>
 <body>
-<noscript><img src="unlinked-notes.png" alt="노트를 쌓기만 한 위키와 종합 문서에 연결한 위키의 비교" style="width:100%"></noscript>
-<script src="player.js"></script>
+<noscript><img src="unlinked-notes.png" alt="흩어진 노트와 종합 문서에 연결된 노트의 비교" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
 <script>
 /*
  * 4장 Step 4. 종합 문서에 연결하지 않은 노트(synthesis-orphan).
- * 두 위키는 같은 종합 문서에서 시작하고 같은 논문 세 편과 같은 질문을 받는다.
- * 다른 것은 노트를 종합 문서에 연결했는지 하나다. 청록색은 논문들 사이에서 내린 판단이다.
- * 실선은 종합 문서에 적힌 판단, 점선은 대화 안에만 있는 판단이다.
+ *
+ * 같은 논문이 두 위키에 내려앉아 노트(빛나는 점)가 된다. 색은 논문의 주제다.
+ * 연결하지 않은 위키에서는 노트가 흩어져 떠 있다. 질문이 오면 관련 노트를 하나씩 끌어모아
+ * 꽃을 만들지만 대화가 끝나면 풀린다. 연결한 위키에서는 노트가 종합 문서(종이)에 실로
+ * 이어져 같은 꽃이 처음부터 자라고, 질문이 끝나도 그대로 있다.
  */
 (() => {
-  const { COLOR, mix, phase, fade, box, text } = draw
+  const { clamp, mix, phase, flash, seeded } = motion
+  const TAU = Math.PI * 2
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5))
 
-  // 한 칸의 크기와 자리
-  const W = 230
-  const H = 240
-  const DOC = { y: 22, h: 60, line: [54, 72] }
-  const NOTE = { y: 120, h: 38, w: 70, step: 80 }
-  const CHAT = { y: 168, h: 71 }
+  const HUE = [[255, 126, 100], [96, 200, 190], [244, 196, 104]]
+  const PAPER = [246, 238, 222]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
 
   // 시작 시각(초)
-  const PAPER = [2, 5.2, 8.8]
-  const ASK = [13, 22.4]
-  const CLOSE = 6.4 // 질문한 뒤 대화가 끝날 때까지
-  const LEFT = 30.4
-  const END = 32
+  const EACH = 18 // 주제마다 노트 수
+  const EARLY = 12 // 첫 질문 전에 들어온 수
+  const ASK = [12.4, 24.4]
+  const DONE = 5.6 // 질문한 뒤 대화가 끝날 때까지
+  const FALL = 1.8
+  const END = 33
 
-  const NOTES = [
-    { who: ['어린 생쥐', 'Young mice'], what: ['기억력 향상', 'Memory up'], tag: ['강화', 'Supports'] },
-    { who: ['늙은 생쥐', 'Old mice'], what: ['변화 없음', 'No change'], tag: ['범위 좁힘', 'Narrows'] },
-    { who: ['어린 생쥐', 'Young mice'], what: ['7일 지속', '7-day effect'], tag: ['대체', 'Replaces'] },
-  ]
-  const noteX = (i) => i * NOTE.step
-  const middle = (i) => noteX(i) + NOTE.w / 2
+  let P // 한 칸의 크기, 종합 문서와 노트의 자리
 
-  /** 노트 i의 링크, 관계, 문장 수정이 시작되는 시각 */
-  const link = (i) => PAPER[i] + 0.8
-  const edit = (i) => PAPER[i] + 1.7
+  function setup({ narrow }) {
+    const w = narrow ? 350 : 360
+    const h = narrow ? 308 : 392
+    const random = seeded(11)
+    const hubs = narrow
+      ? [[92, 140], [262, 122], [194, 238]]
+      : [[108, 158], [258, 132], [200, 290]]
+    const R = narrow ? 58 : 72
+    const middle = narrow ? [175, 172] : [180, 214]
 
-  const tspan = (content, color, extra = '') => `<tspan fill="${color}" ${extra}>${content}</tspan>`
-  const typed = (word, p) => word.slice(0, Math.round(word.length * p))
-  const cite = (n, on) => (on ? tspan(`[${n}]`, COLOR.accent, 'font-size="9"') : '')
+    // 주제를 섞어 차례로 내려보낸다. 처음 세 편은 천천히 보여 준다.
+    const mixed = (n) => {
+      const list = Array.from({ length: n * 3 }, (_, i) => i % 3)
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1))
+        ;[list[i], list[j]] = [list[j], list[i]]
+      }
+      return list
+    }
+    const order = [0, 1, 2, ...mixed(EARLY - 1), ...mixed(EACH - EARLY)]
+    const count = [0, 0, 0]
+    const early = EARLY * 3
+    const placed = []
+    const notes = order.map((topic, i) => {
+      const k = count[topic]++
+      const start = i < 3 ? 0.6 + 1.5 * i : i < early ? 4.6 + 5.4 * ((i - 3) / (early - 4)) ** 0.85 : 19.8 + (2.6 * (i - early)) / (order.length - early - 1)
+      // 흩어진 자리: 이미 놓인 것들에서 가장 먼 후보를 고른다.
+      let home = null
+      let best = -1
+      for (let c = 0; c < 26; c++) {
+        const p = [20 + random() * (w - 40), 48 + random() * (h - 72)]
+        const near = Math.min(...placed.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])), ...hubs.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) - 14))
+        if (near > best) [best, home] = [near, p]
+      }
+      placed.push(home)
+      return {
+        topic, k, home, start,
+        land: start + FALL,
+        from: 30 + random() * (w - 60),
+        radius: R * (0.46 + 0.54 * Math.sqrt((k + 0.3) / (EACH - 0.7))) * (0.96 + 0.08 * random()),
+        angle: k * GOLDEN + topic * 1.7,
+        size: 2.5 + 2 * random() ** 1.6,
+        turn: random() * TAU,
+        spin: random() < 0.5 ? -1 : 1,
+      }
+    })
+    P = { w, h, hubs, R, middle, notes, narrow, second: narrow ? [0, h + 2] : [w + 2, 0] }
 
-  function docPage(time, linked, { L, width }, reading) {
-    const narrow = linked ? phase(time, edit(1), edit(1) + 0.7) : 0
-    const strike = linked && time >= edit(2)
-    const longer = linked ? phase(time, edit(2) + 0.4, edit(2) + 1) : 0
-    const young = tspan(typed(L('어린 ', 'young '), narrow), COLOR.accent, 'font-weight="600"')
-    const old = tspan(L('하루', 'one day'), strike ? COLOR.dim : COLOR.ink, strike ? 'text-decoration="line-through"' : '')
-    const week = tspan(typed(L(' 7일', ' 7 days'), longer), COLOR.accent, 'font-weight="600"')
-    const first = L(`${young}생쥐의 기억력을 높인다 `, `Improves memory in ${young}mice `) + cite(1, linked && time >= edit(0)) + cite(2, linked && time >= edit(1))
-    const second = L(`효과는 ${old}${week} 동안 이어진다 `, `Effect lasts for ${old}${week} `) + cite(3, linked && time >= edit(2) + 0.6)
-    const length = width(L('어린 생쥐의 기억력을 높인다 [1][2]', 'Improves memory in young mice [1][2]'), 11) + 6
-    return (
-      box(0, DOC.y, W, DOC.h, { stroke: linked && narrow ? COLOR.accent : COLOR.edge }) +
-      fade(reading, box(6, DOC.line[0] - 12, length, 16, { fill: COLOR.tint, r: 3 })) +
-      text(10, DOC.y + 15, L('종합 문서: 약물 A', 'Synthesis page: drug A'), { size: 9.5, fill: COLOR.soft }) +
-      text(10, DOC.line[0], first, { size: 11 }) +
-      text(10, DOC.line[1], second, { size: 11 })
-    )
+    // 다른 주제의 종합 문서와도 이어지는 노트
+    P.bridges = [[0, 1], [1, 2], [2, 0], [1, 0], [0, 2]].map(([a, b], n) => {
+      const ranked = notes
+        .filter((v) => v.topic === a)
+        .map((v) => ({ v, d: Math.hypot(hubs[a][0] + v.radius * Math.cos(v.angle) - hubs[b][0], hubs[a][1] + v.radius * Math.sin(v.angle) - hubs[b][1]) }))
+        .sort((x, y) => x.d - y.d)
+      return { note: ranked[n > 2 ? 1 : 0].v, hub: b }
+    })
   }
 
-  function noteCards(time, { L }, used) {
-    return NOTES.map((n, i) => {
-      const p = phase(time, PAPER[i], PAPER[i] + 0.6)
-      return fade(
-        p,
-        `<g transform="translate(0 ${(14 * (1 - p)).toFixed(1)})">` +
-          box(noteX(i), NOTE.y, NOTE.w, NOTE.h, { fill: COLOR.pale, stroke: used(i) > 0.5 ? COLOR.accent : COLOR.edge, line: used(i) > 0.5 ? 1.6 : 1 }) +
-          text(noteX(i) + 5, NOTE.y + 11, i + 1, { size: 8.5, fill: COLOR.soft }) +
-          text(middle(i) + L(0, 5), NOTE.y + 17, L(...n.who), { size: 10, anchor: 'middle' }) +
-          text(middle(i), NOTE.y + 31, L(...n.what), { size: 10, anchor: 'middle', weight: 600 }) +
-          '</g>'
-      )
-    }).join('')
+  /* ---- 그리는 도구 ---- */
+
+  const sprites = new Map()
+  /** 가운데가 밝고 가장자리로 사라지는 빛 */
+  function glow(pen, x, y, r, color, a) {
+    if (a <= 0.004 || r <= 0) return
+    const key = color.join()
+    if (!sprites.has(key)) {
+      const s = Object.assign(document.createElement('canvas'), { width: 128, height: 128 })
+      const g = s.getContext('2d')
+      const fill = g.createRadialGradient(64, 64, 0, 64, 64, 64)
+      ;[[0, 1], [0.18, 0.55], [0.42, 0.18], [0.7, 0.045], [1, 0]].forEach(([at, v]) => fill.addColorStop(at, rgba(color, v)))
+      g.fillStyle = fill
+      g.fillRect(0, 0, 128, 128)
+      sprites.set(key, s)
+    }
+    pen.globalAlpha = Math.min(1, a)
+    pen.drawImage(sprites.get(key), x - r, y - r, 2 * r, 2 * r)
+    pen.globalAlpha = 1
   }
 
-  /** 양방향 링크와 관계 이름 */
-  function links(time, { L, width }, used) {
-    const top = DOC.y + DOC.h + 2
-    const bottom = NOTE.y - 2
-    return NOTES.map((n, i) => {
-      const grow = phase(time, link(i), link(i) + 0.6)
-      if (grow <= 0) return ''
-      const x = middle(i)
-      const y = mix(bottom, top, grow)
-      const head = (at, d) => `M${x - 3} ${at + d}L${x} ${at}L${x + 3} ${at + d}`
-      const name = L(...n.tag)
-      const w = width(name, 10, 600) + 8
-      return (
-        `<path d="M${x} ${bottom}V${y}${head(y, 4)}${head(bottom, -4)}" fill="none" stroke="${COLOR.accent}" stroke-width="${mix(1.2, 2.2, used(i))}" stroke-linecap="round" stroke-linejoin="round"/>` +
-        fade(phase(time, link(i) + 0.5, link(i) + 0.9), box(x - w / 2, 94, w, 14, { r: 2 }) + text(x, 104.5, name, { size: 10, fill: COLOR.accent, anchor: 'middle', weight: 600 }))
-      )
-    }).join('')
+  /** 점의 심. 빛과 달리 더하지 않고 덮어 그려 색이 형광으로 뜨지 않는다. */
+  function dot(pen, x, y, r, color, a) {
+    const before = pen.globalCompositeOperation
+    pen.globalCompositeOperation = 'source-over'
+    pen.fillStyle = rgba(color, a)
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.fill()
+    pen.globalCompositeOperation = before
   }
 
-  /** 대화 한 번. 읽은 것이 제자리에서 대화 안으로 내려오고 답이 나온다. */
-  function chat(time, round, linked, { L, width }) {
-    const t = time - ASK[round]
-    const shown = phase(t, 0, 0.4) * (1 - phase(t, CLOSE, CLOSE + 0.7))
-    if (shown <= 0) return ''
-    const question = L('늙은 생쥐도 기억력이 좋아지나?', 'Does it help old mice?')
-    const qw = width(question, 10) + 14
-    const reads = linked
-      ? [{ name: L('종합 문서', 'Synthesis page'), x: 60, y: DOC.y + 20, at: 1.2 }, { name: L('노트 2', 'Note 2'), x: middle(1) - 18, y: NOTE.y + 10, at: 2 }]
-      : NOTES.map((_, i) => ({ name: L(`노트 ${i + 1}`, `Note ${i + 1}`), x: middle(i) - 18, y: NOTE.y + 10, at: 1.2 + 0.6 * i }))
-    let x = L(36, 38)
-    const y = CHAT.y + 27
-    const chips = reads
-      .map((r) => {
-        const go = phase(t, r.at, r.at + 0.7)
-        const w = width(r.name, 9.5) + 10
-        const at = [mix(r.x, x, go), mix(r.y, y, go)]
-        x += w + 5
-        return fade(phase(t, r.at, r.at + 0.2), box(at[0], at[1], w, 15, { stroke: COLOR.dim, r: 3 }) + text(at[0] + w / 2, at[1] + 11, r.name, { size: 9.5, anchor: 'middle' }))
+  /** 휘어진 실. grown만큼만 그리고, 끝점을 돌려준다. */
+  function thread(pen, a, b, bend, grown, color, alpha, width = 0.9) {
+    if (grown <= 0 || alpha <= 0) return
+    const c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * bend, (a[1] + b[1]) / 2 + (b[0] - a[0]) * bend]
+    pen.strokeStyle = rgba(color, alpha)
+    pen.lineWidth = width
+    pen.beginPath()
+    pen.moveTo(...a)
+    const m = [mix(a[0], c[0], grown), mix(a[1], c[1], grown)]
+    pen.quadraticCurveTo(...m, ...along(a, b, bend, grown))
+    pen.stroke()
+  }
+  function along(a, b, bend, t) {
+    const c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * bend, (a[1] + b[1]) / 2 + (b[0] - a[0]) * bend]
+    return [0, 1].map((i) => (1 - t) ** 2 * a[i] + 2 * t * (1 - t) * c[i] + t * t * b[i])
+  }
+
+  /** 떨어지는 논문. 종이가 팔랑이며 내려오다가 작아져 점이 된다. */
+  function sheet(pen, x, y, size, turn, flip, alpha, color) {
+    pen.save()
+    pen.translate(x, y)
+    pen.rotate(turn)
+    pen.scale(size * (0.35 + 0.65 * Math.abs(Math.cos(flip))), size)
+    pen.fillStyle = rgba(PAPER, alpha)
+    pen.fillRect(-5, -6.6, 10, 13.2)
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillRect(-3.4, -4.8, 6.8, 1.8)
+    pen.fillStyle = `rgba(30,60,62,${0.45 * alpha})`
+    for (const [i, n] of [6.8, 6.2, 6.8, 4].entries()) pen.fillRect(-3.4, -1.4 + 1.9 * i, n, 0.8)
+    pen.restore()
+  }
+
+  /** 종합 문서. 이어진 노트가 늘수록 글줄이 차고 밝아진다. */
+  const LENGTHS = [13, 11.5, 13, 9, 13, 12, 7.5]
+  function page(pen, [x, y], color, lines, alpha, light, newest) {
+    glow(pen, x, y, 46, color, 0.16 * alpha + 0.55 * light)
+    pen.save()
+    pen.translate(x, y)
+    const s = 1.26 + 0.12 * light
+    pen.scale(s, s)
+    pen.fillStyle = rgba(PAPER.map((v, i) => mix([18, 38, 41][i], v, alpha)), 1) // 뒤의 실이 비치지 않게 불투명하게 칠한다
+    pen.beginPath()
+    pen.moveTo(-10, -13)
+    pen.lineTo(5.5, -13)
+    pen.lineTo(10, -8.5)
+    pen.lineTo(10, 13)
+    pen.lineTo(-10, 13)
+    pen.closePath()
+    pen.fill()
+    pen.fillStyle = `rgba(120,140,136,${0.7 * alpha})`
+    pen.beginPath()
+    pen.moveTo(5.5, -13)
+    pen.lineTo(5.5, -8.5)
+    pen.lineTo(10, -8.5)
+    pen.closePath()
+    pen.fill()
+    LENGTHS.forEach((n, i) => {
+      const grown = clamp(lines - i)
+      if (!grown) return
+      pen.fillStyle = i === Math.ceil(lines) - 1 && newest > 0.05 ? rgba(color.map((v) => v * 0.8), 1) : `rgba(28,58,60,${0.8 * alpha})`
+      pen.fillRect(-6.8, -6.4 + 2.7 * i, n * grown * (i ? 1 : 0.8), 1.15)
+    })
+    pen.restore()
+  }
+
+  function words(pen, x, y, text, alpha, view, { size = 11.5, weight = 400, align = 'left' } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${view.font}`
+    pen.textAlign = align
+    pen.fillStyle = `rgba(236,240,236,${alpha})`
+    pen.fillText(text, x, y)
+  }
+
+  /* ---- 노트의 자리 ---- */
+
+  /** 한 주제의 노트가 center를 둘러싸고 만드는 꽃에서의 자리 */
+  function petal(n, center, time, open = 1) {
+    const a = n.angle + 0.022 * time + 0.05 * Math.sin(0.6 * time + n.topic)
+    const r = n.radius * open * (1 + 0.025 * Math.sin(0.9 * time + n.turn))
+    return [center[0] + r * Math.cos(a), center[1] + r * Math.sin(a)]
+  }
+
+  /** 질문이 노트를 끌어당긴 정도(0-1). 가까운 순서로 하나씩 온다. */
+  function pull(n, time) {
+    if (n.topic !== 0) return 0
+    return Math.max(...ASK.map((ask, q) => {
+      const all = q ? EACH : EARLY
+      if (n.k >= all) return 0
+      const at = ask + 1.3 + (1.7 * n.k) / all
+      return phase(time, at, at + 0.95) * (1 - phase(time, ask + DONE + 0.03 * n.k, ask + DONE + 1.7 + 0.03 * n.k))
+    }))
+  }
+  /** 대화가 열려 있는 정도 */
+  const talking = (time) => Math.max(...ASK.map((a) => phase(time, a + 0.4, a + 1.3) * (1 - phase(time, a + DONE, a + DONE + 1.2))))
+
+  function loose(n, time) {
+    const at = [n.home[0] + 5 * Math.sin(0.42 * time + n.turn), n.home[1] + 5 * Math.cos(0.35 * time + 1.7 * n.turn)]
+    const g = pull(n, time)
+    if (g > 0) {
+      const goal = petal(n, P.middle, time)
+      const swing = 26 * Math.sin(Math.PI * g) * n.spin
+      const d = Math.hypot(goal[0] - at[0], goal[1] - at[1]) || 1
+      return [mix(at[0], goal[0], g) - (swing * (goal[1] - at[1])) / d, mix(at[1], goal[1], g) + (swing * (goal[0] - at[0])) / d]
+    }
+    // 모이는 자리에 있던 다른 노트는 옆으로 비켜난다.
+    const t = talking(time)
+    const dx = at[0] - P.middle[0]
+    const dy = at[1] - P.middle[1]
+    const d = Math.hypot(dx, dy) || 1
+    const clear = P.R + 14
+    if (t <= 0 || d > clear + 30) return at
+    const out = clear + (30 * d) / (clear + 30)
+    return [at[0] + (t * dx * (out - d)) / d, at[1] + (t * dy * (out - d)) / d]
+  }
+
+  /* ---- 한 위키 ---- */
+
+  function wiki(pen, time, linked, view) {
+    const { w, h, hubs, notes, middle } = P
+    const light = [0, 0, 0]
+    const newest = [0, 0, 0]
+    const lines = [1, 1, 1]
+    const talk = talking(time)
+    const quiet = (topic) => (topic === 0 ? 1 : 1 - 0.62 * talk)
+
+    pen.save()
+    pen.beginPath()
+    pen.rect(0, 0, w, h)
+    pen.clip()
+
+    const at = notes.map((n) => (linked ? petal(n, hubs[n.topic], time) : loose(n, time)))
+    if (!linked) hubs.forEach((hub, i) => page(pen, hub, HUE[i], 1, 0.34 * (1 - 0.55 * talk), 0, 0))
+    pen.globalCompositeOperation = 'lighter'
+
+    if (linked) {
+      // 종합 문서끼리, 그리고 다른 주제의 문서와 이어진 실
+      const web = phase(time, 7, 11)
+      for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) thread(pen, hubs[a], hubs[b], 0.16, web, PAPER, 0.2 * (1 - 0.5 * talk), 0.8)
+      for (const { note, hub } of P.bridges)
+        thread(pen, at[notes.indexOf(note)], hubs[hub], -0.2, phase(time, note.land + 0.9, note.land + 1.9), HUE[note.topic], 0.26 * (1 - 0.5 * talk), 0.7)
+
+      notes.forEach((n, i) => {
+        const tie = phase(time, n.land - 0.15, n.land + 0.45)
+        if (tie <= 0) return
+        const hub = hubs[n.topic]
+        const lit = n.topic === 0 ? talk : 0
+        thread(pen, at[i], hub, 0.17, tie, HUE[n.topic], (0.42 + 0.4 * lit) * quiet(n.topic), 0.9 + 0.5 * lit)
+        // 새로 이어질 때 문서로 들어가는 빛
+        const go = (time - n.land - 0.2) / 0.6
+        if (go > 0 && go < 1) glow(pen, ...along(at[i], hub, 0.17, go * go), 9, HUE[n.topic], 0.95)
+        const written = n.land + 0.8
+        light[n.topic] = Math.max(light[n.topic], 0.75 * flash(time, written, 1))
+        newest[n.topic] = Math.max(newest[n.topic], flash(time, written, 1.4))
+        lines[n.topic] += (6 / EACH) * phase(time, written, written + 0.4)
+        // 질문이 오면 문서에서 노트로 퍼지는 빛
+        if (n.topic === 0)
+          for (const ask of ASK) {
+            const out = (time - ask - 1.35 - 0.012 * n.k) / 0.6
+            if (out > 0 && out < 1 && time > n.land) glow(pen, ...along(hub, at[i], -0.17, out), 8, PAPER, 0.9 * (1 - 0.4 * out))
+          }
       })
-      .join('')
-    const answer = L('아니다. 어린 생쥐에서만 좋아졌다.', 'No. Only young mice improved.')
-    const aw = width(answer, 10.5, 600) + 16
-    const ready = linked ? 2.8 : 3.6
-    return fade(
-      shown,
-      box(0, CHAT.y, W, CHAT.h, { fill: COLOR.pale, stroke: COLOR.edge, r: 6 }) +
-        text(8, CHAT.y + 16, L(`대화 ${round + 1}`, `Chat ${round + 1}`), { size: 9.5, fill: COLOR.soft }) +
-        box(W - qw - 6, CHAT.y + 5, qw, 16, { fill: '#e6e9ec', r: 8 }) +
-        text(W - qw / 2 - 6, CHAT.y + 16.5, question, { size: 10, anchor: 'middle' }) +
-        fade(phase(t, 0.9, 1.2), text(8, y + 11, L('읽음', 'Read'), { size: 9.5, fill: COLOR.soft })) +
-        chips +
-        fade(
-          phase(t, ready, ready + 0.4),
-          box(6, CHAT.y + 47, aw, 18, { stroke: COLOR.accent, dash: linked ? '' : '3 2.5', r: 9, line: 1.2 }) +
-            text(6 + aw / 2, CHAT.y + 59.7, answer, { size: 10.5, fill: COLOR.accent, anchor: 'middle', weight: 600 })
-        )
-    )
+    }
+
+    ASK.forEach((ask, q) => question(pen, time - ask, q, linked, at, light, view))
+
+    notes.forEach((n, i) => {
+      const t = time - n.start
+      if (t <= 0) return
+      const color = HUE[n.topic]
+      const down = clamp(t / FALL)
+      const [x, y] = at[i]
+      if (down < 1) {
+        // 두 위키에 같은 논문이 같은 자리에서 떨어진다.
+        const s = phase(down, 0, 1)
+        const px = mix(n.from, x, s) + 13 * Math.sin(4.4 * t + n.turn) * (1 - down)
+        const py = mix(-16, y, 0.35 * down + 0.65 * s)
+        const small = phase(down, 0.72, 1)
+        glow(pen, px, py, 15, color, 0.35)
+        pen.globalCompositeOperation = 'source-over'
+        sheet(pen, px, py, mix(i < 3 ? 1.9 : 1.5, 0.35, small), 0.5 * Math.sin(3.1 * t + n.turn), 3.4 * t + n.turn, 0.95 * (1 - small), color)
+        pen.globalCompositeOperation = 'lighter'
+        dot(pen, px, py, n.size * small, color, small)
+        return
+      }
+      const drawn = linked ? (n.topic === 0 ? talk : 0) : pull(n, time)
+      const spark = 0.9 * flash(time, n.land, 0.9) + sweep(time, linked, at[i])
+      const calm = linked || n.topic !== 0 ? quiet(n.topic) : 1
+      const breathe = 0.85 + 0.15 * Math.sin(1.3 * time + 3 * n.turn)
+      glow(pen, x, y, n.size * (5 + 2 * drawn + 3 * spark), color, (0.5 * breathe + 0.3 * drawn + 0.5 * spark) * calm)
+      dot(pen, x, y, n.size * (1 + 0.15 * drawn + 0.4 * spark), color.map((v) => mix(v, 255, clamp(0.25 * drawn + 0.6 * spark))), 0.95 * calm)
+    })
+
+    pen.globalCompositeOperation = 'source-over'
+    if (linked) hubs.forEach((hub, i) => page(pen, hub, HUE[i], lines[i], mix(0.5, 1, clamp((lines[i] - 1) / 2)) * quiet(i), light[i], newest[i]))
+
+    words(pen, 16, 27, linked ? view.L('종합 문서에 연결한 위키', 'Notes linked to synthesis pages') : view.L('노트를 쌓기만 한 위키', 'Notes only piled up'), 0.92, view, { size: 13, weight: 600 })
+    const names = phase(time, 0.3, 0.9) * (1 - phase(time, 4.4, 5.2))
+    words(pen, hubs[1][0], hubs[1][1] - 24, view.L('종합 문서', 'Synthesis page'), 0.62 * names, view, { size: 11, align: 'center' })
+    pen.restore()
   }
 
-  /** 두 대화가 끝난 뒤 위키에 남은 것 */
-  function remains(time, linked, { L }) {
-    const rows = linked
-      ? [L('노트 3개, 링크 3개', '3 notes, 3 links'), L('종합 문서: 두 문장을 고침', 'Synthesis page: two sentences revised')]
-      : [L('노트 3개, 링크 없음', '3 notes, no links'), L('종합 문서: 처음 문장 그대로', 'Synthesis page: unchanged')]
-    const verdict = linked ? L('판단: 종합 문서에 남음', 'Judgement: kept on the page') : L('판단: 남지 않음', 'Judgement: lost')
-    return fade(
-      phase(time, LEFT, LEFT + 0.6),
-      text(0, CHAT.y + 14, L('대화가 끝난 뒤 남은 것', 'What is left after the chats'), { size: 9.5, fill: COLOR.soft }) +
-        rows.map((r, i) => text(0, CHAT.y + 31 + 16 * i, r)).join('') +
-        text(0, CHAT.y + 63, verdict, { weight: 600, fill: linked ? COLOR.accent : COLOR.ink })
-    )
+  /** 질문이 도착한 자리에서 퍼지는 물결이 지나갈 때 노트가 반짝인다. */
+  function sweep(time, linked, [x, y]) {
+    if (linked) return 0
+    return Math.max(...ASK.map((ask) => {
+      const t = time - ask - 0.9
+      if (t < 0 || t > 1.8) return 0
+      const off = Math.hypot(x - P.middle[0], y - P.middle[1]) - 190 * t
+      return 0.55 * Math.exp(-((off / 20) ** 2)) * (1 - t / 1.8)
+    }))
   }
 
-  function wiki(time, linked, view) {
-    /** 대화에서 그 자료를 읽고 있는 정도 */
-    const during = (from) =>
-      Math.max(...ASK.map((a) => phase(time, a + from, a + from + 0.3) * (1 - phase(time, a + CLOSE, a + CLOSE + 0.6))))
-    const used = (i) => (linked ? (i === 1 ? during(2) : 0) : during(1.2 + 0.6 * i))
-    const title = linked ? view.L('종합 문서에 연결한 위키', 'Notes linked to the synthesis page') : view.L('노트를 쌓기만 한 위키', 'Notes only piled up')
-    return (
-      text(0, 12, title, { size: 12, weight: 600 }) +
-      docPage(time, linked, view, linked ? during(1) : 0) +
-      (linked ? links(time, view, used) : fade(phase(time, PAPER[2] + 1.2, PAPER[2] + 1.8), text(W / 2, 104.5, view.L('연결 없음', 'No links'), { size: 10, fill: COLOR.soft, anchor: 'middle' }))) +
-      noteCards(time, view, used) +
-      ASK.map((_, round) => chat(time, round, linked, view)).join('') +
-      remains(time, linked, view)
-    )
+  function question(pen, t, q, linked, at, light, view) {
+    if (t < 0 || t > DONE + 1.4) return
+    const { w, h, hubs, middle, notes } = P
+    const all = q ? EACH : EARLY
+    const goal = linked ? hubs[0] : middle
+    const come = phase(t, 0, 1)
+    const start = [w / 2, h + 14]
+    const here = along(start, goal, linked ? 0.22 : 0, come)
+    const gone = 1 - phase(t, DONE, DONE + 0.7)
+    const answered = linked ? 1.95 : 4.15
+    const burst = flash(t, answered, 1.6)
+
+    if (!linked) {
+      // 노트를 찾아 훑는 물결
+      const ring = t - 0.9
+      if (ring > 0 && ring < 1.8) {
+        pen.strokeStyle = rgba(PAPER, 0.3 * (1 - ring / 1.8))
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.arc(...middle, 190 * ring, 0, TAU)
+        pen.stroke()
+      }
+      // 찾은 노트에 잠시 거는 실. 대화가 끝나면 끊어진다.
+      notes.forEach((n, i) => {
+        if (n.topic !== 0 || n.k >= all) return
+        const from = 1.15 + (1.7 * n.k) / all
+        const cut = phase(t, DONE + 0.02 * n.k, DONE + 0.45 + 0.02 * n.k)
+        thread(pen, middle, at[i], -0.17, phase(t, from, from + 0.35) * (1 - cut), HUE[0], 0.8 * (1 - 0.6 * cut), 1.1)
+      })
+    }
+    if (burst > 0.01) {
+      pen.strokeStyle = rgba(PAPER, 0.6 * burst)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.arc(...goal, 16 + (P.R + 18) * (1 - Math.exp(-(t - answered) * 2.4)), 0, TAU)
+      pen.stroke()
+    }
+    if (linked) light[0] = Math.max(light[0], (0.45 * phase(t, 0.9, 1.2) + 0.55 * burst) * gone)
+    const melt = linked ? 1 - 0.8 * phase(t, 0.95, 1.25) : 1
+    glow(pen, ...here, 30 + 34 * burst, PAPER, (0.75 + 0.25 * burst) * gone * melt)
+    if (!linked || come < 1) dot(pen, ...here, 4.2 + 2 * burst, [255, 252, 244], gone)
+
+    pen.globalCompositeOperation = 'source-over'
+    const known = phase(t, answered, answered + 0.3)
+    const asked = phase(t, 0.15, 0.5) * (1 - phase(t, answered - 0.35, answered - 0.05))
+    // 글자는 질문을 따라 올라와 꽃 위쪽에 머문다.
+    const rise = phase(t, 0.7, 1.3)
+    const lx = here[0]
+    const ly = here[1] - mix(17, P.R + 19, rise)
+    pen.shadowColor = '#0b191b'
+    pen.shadowBlur = 5
+    words(pen, lx, ly, view.L('질문', 'Question'), asked * gone, view, { size: 12, weight: 600, align: 'center' })
+    words(pen, lx, ly, view.L('답', 'Answer'), known * gone, view, { size: 12.5, weight: 600, align: 'center' })
+    pen.shadowBlur = 0
+    pen.globalCompositeOperation = 'lighter'
   }
 
   conceptAnimation({
     seconds: END,
-    size: ({ narrow }) => (narrow ? [W + 4, 2 * H + 22] : [2 * W + 24, H + 2]),
-    draw(time, view) {
-      const second = view.narrow ? `2 ${H + 20}` : `${W + 22} 1`
-      return `<g transform="translate(2 1)">${wiki(time, false, view)}</g><g transform="translate(${second})">${wiki(time, true, view)}</g>`
+    size: ({ narrow }) => (narrow ? [350, 618] : [722, 392]),
+    setup,
+    paint(pen, time, view) {
+      const [W, H] = this.size(view)
+      const back = pen.createLinearGradient(0, 0, 0, H)
+      back.addColorStop(0, '#0b1719')
+      back.addColorStop(1, '#13292c')
+      pen.globalCompositeOperation = 'source-over'
+      pen.fillStyle = back
+      pen.fillRect(0, 0, W, H)
+      wiki(pen, time, false, view)
+      pen.save()
+      pen.translate(...P.second)
+      wiki(pen, time, true, view)
+      pen.restore()
+      pen.fillStyle = 'rgba(236,240,236,0.13)'
+      if (view.narrow) pen.fillRect(16, P.h + 0.5, W - 32, 1)
+      else pen.fillRect(P.w + 0.5, 16, 1, H - 32)
     },
     caption(time, { L }) {
-      if (time < PAPER[0]) return L('두 위키의 종합 문서는 처음에 똑같다. 여기에 같은 논문 세 편을 넣는다.', 'Both wikis start with the same synthesis page. The same three papers are added to each.')
-      if (time < PAPER[1]) return L('첫 논문은 기존 주장을 강화한다. 연결한 위키는 링크 옆에 그 관계를 적는다.', 'The first paper supports the claim. The linked wiki writes this relation next to the link.')
-      if (time < PAPER[2]) return L('둘째 논문은 주장의 범위를 좁힌다. 연결한 위키에서는 종합 문서의 문장도 바뀐다.', 'The second paper narrows the claim. In the linked wiki, the sentence on the synthesis page changes too.')
-      if (time < ASK[0]) return L('셋째 논문은 예전 값을 대체한다. 쌓기만 한 위키의 종합 문서는 처음 문장 그대로다.', 'The third paper replaces an old value. In the other wiki, the synthesis page still says what it said at the start.')
-      if (time < ASK[0] + CLOSE) return L('같은 질문을 한다. 쌓기만 한 위키는 노트를 모두 꺼내 비교하고 연결한 위키는 고쳐 둔 문장에서 답한다.', 'Both get the same question. One compares all its notes again. The other answers from the revised sentence.')
-      if (time < ASK[1]) return L('대화가 끝나면 답도 사라진다. 쌓기만 한 위키에는 방금 내린 판단이 남지 않는다.', 'The answer goes when the chat ends. Without links, the judgement just made is gone with it.')
-      if (time < LEFT) return L('며칠 뒤 같은 질문을 한다. 쌓기만 한 위키는 노트를 비교하는 일부터 다시 한다.', 'A few days later, the same question comes back. Without links, the comparison starts over.')
-      return L('노트 세 개는 양쪽이 똑같다. 논문들 사이의 판단은 종합 문서에 연결한 위키에만 남아 있다.', 'Both wikis hold the same three notes. Only the linked one has kept the judgement about how the papers relate.')
+      if (time < 4.4) return L('같은 논문이 두 위키에 내려앉아 노트가 된다. 색은 논문의 주제다.', 'The same papers settle into both wikis and become notes. Colour shows the topic.')
+      if (time < ASK[0]) return L('연결한 위키에서는 노트가 종합 문서에 이어지고 그때마다 종합 문서의 내용이 늘어난다.', 'In the linked wiki, each note is tied to a synthesis page, and the page grows with it.')
+      if (time < ASK[0] + DONE) return L('질문이 오면 쌓기만 한 위키는 흩어진 노트를 하나씩 찾아 모아 답을 조립한다.', 'When a question comes, the unlinked wiki has to find the scattered notes one by one to build an answer.')
+      if (time < ASK[1]) return L('대화가 끝나면 모았던 노트는 다시 흩어진다. 노트들의 관계는 어디에도 적히지 않았다.', 'When the chat ends, the notes scatter again. How they relate was never written down.')
+      if (time < ASK[1] + DONE) return L('같은 질문이 다시 오면 처음부터 또 모은다. 연결한 위키는 이미 이어진 자리에서 답한다.', 'The same question returns, and the gathering starts over. The linked wiki answers from what is already tied together.')
+      return L('노트의 수는 양쪽이 같다. 노트들의 관계는 연결한 위키에만 남아 있다.', 'Both wikis hold the same number of notes. Only the linked one has kept how they relate.')
     },
-    note: ({ L }) => L('약물 A와 실험 결과는 설명을 위해 만든 가상의 예다.', 'Drug A and its results are made up for this explanation.'),
     alt: ({ L }) =>
       L(
-        '같은 노트 세 개를 가진 두 위키의 비교. 쌓기만 한 위키는 종합 문서가 그대로이고 판단이 대화와 함께 사라진다. 종합 문서에 연결한 위키는 고친 문장과 링크에 판단이 남는다.',
-        'Two wikis with the same three notes. Without links, the synthesis page stays the same and the judgement disappears with the chat. With links, the judgement stays in the revised sentences.'
+        '같은 노트를 가진 두 위키. 쌓기만 한 위키에서는 노트가 흩어져 있고 질문을 받을 때만 잠시 모였다가 풀린다. 연결한 위키에서는 노트가 종합 문서를 중심으로 이어져 꽃 모양을 이루고 그대로 남는다.',
+        'Two wikis with the same notes. Without links the notes drift apart and gather only while a question is answered. With links they stay tied around synthesis pages like flower heads.'
       ),
   })
 })()

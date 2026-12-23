@@ -16,11 +16,19 @@
 4. 본문에서 설명하는 문단 바로 뒤에 아래 블록을 넣는다. 안쪽 그림의 위아래 빈 줄은 PDF 변환에 필요하므로 지우지 않는다.
 
 ```html
-<iframe src="../assets/animations/장면.html" title="장면 설명" loading="lazy" style="display:block;width:100%;height:480px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/장면.html" title="장면 설명" loading="lazy" style="display:block;width:100%;height:470px;margin:1.5em 0 1em;border:0">
 
 ![장면 설명](../assets/animations/장면.png)
 
 </iframe>
 ```
 
-한 장에 여러 개를 넣어도 된다. 각 애니메이션은 화면에 들어올 때 따로 한 번 재생된다.
+한 장에 여러 개를 넣어도 된다. 각 애니메이션은 화면에 보일 때만 따로 재생된다.
+
+이미 공개한 파일을 고치면 주소 끝의 `?v=2` 같은 판 번호를 올린다. 서버와 브라우저가 이전 파일을 몇 시간 동안 보관하기 때문이다. `player.js`는 장면 HTML에서, 장면 HTML은 본문의 iframe에서 올린다.
+
+## 장면을 만드는 기준
+
+- 개념을 형태와 움직임으로 보여 준다. 화면의 글자는 이름표 몇 개로 줄이고 설명은 그림 아래 한두 문장에 맡긴다.
+- 상자와 화살표를 차례로 켜는 도식은 애니메이션으로 만들지 않는다. 정지 그림으로 충분하다.
+- 그림은 시각(`time`)만으로 정해지게 짠다. 그래야 시간 막대로 되돌아갈 수 있다.
