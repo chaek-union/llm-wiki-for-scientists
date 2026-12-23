@@ -661,7 +661,7 @@
     },
     paint,
     caption(time, { L }) {
-      if (time < OUT) return L('위키에 A와 B를 비교한 종합 문서가 있다. 그 근거는 논문마다 하나씩 있는 evidence note다.', 'The wiki has a synthesis page comparing A and B. It rests on evidence notes, one for each paper.')
+      if (time < OUT) return L('위키에 A와 B를 비교한 종합 문서가 있다(설명을 위해 지은 예다). 그 근거는 논문마다 하나씩 있는 evidence note다.', 'The wiki has a synthesis page comparing A and B (a made-up example). It rests on evidence notes, one for each paper.')
       if (time < DRAFT - 0.4) return L('이 문서에서 여러 산출물이 나온다. 원고는 문장을, 인터랙티브는 점수를, 아젠다는 다음에 물을 것을 가져온다.', 'Several outputs come from this page. The manuscript takes a sentence, the interactive takes scores, the agenda takes what to ask next.')
       if (time < BACK[0]) return L('원고에 옮긴 문장을 evidence note에서 확인하니 조건이 빠져 있다. 두 논문 모두 표본이 적었다.', 'Checking the manuscript sentence against the evidence notes shows a missing condition. Both papers had few samples.')
       if (time < PLAY - 0.4) return L('원고만 고치고 끝내지 않는다. 빠진 조건을 위키의 문장에도 적는다.', 'The fix does not stop at the manuscript. The missing condition is written into the wiki sentence too.')
