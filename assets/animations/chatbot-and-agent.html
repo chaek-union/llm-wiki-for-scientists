@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>챗봇과 AI 에이전트가 같은 일을 하는 과정</title>
+</head>
+<body>
+<noscript><img src="chatbot-and-agent.png" alt="대화 기록에 남은 챗봇의 답과 폴더에 파일로 남은 에이전트의 결과" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 2장. 챗봇에서 에이전트로.
+ *
+ * 같은 일을 챗봇과 에이전트에게 맡긴다. 챗봇의 답은 대화 기록에 남아 새 대화에 밀려 올라간다.
+ * 에이전트는 폴더의 규칙과 논문을 읽고 새 문서를 만들고, 있던 문서를 고치기 전에 승인을 받는다.
+ * 며칠 뒤 챗봇에서는 지난 대화를 거슬러 올라가고 에이전트는 폴더의 문서를 연다. 노란색은 지금
+ * 읽거나 쓰는 부분이다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const TEAL = [45, 106, 106]
+  const HUE = [[214, 106, 84], [92, 126, 178], [150, 112, 168]]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // 시각(초)
+  const AGENT = 9
+  const RULE = [11.6, 12.9]
+  const READ = [13.5, 14.8, 16.1]
+  const MAKE = 17.8
+  const ASK = 20.8
+  const CLICK = 22.2
+  const LINK = 23.4
+  const CHECK = 24.6
+  const LATER = 26.4
+  const LAST = 30.6
+  const END = 34
+
+  let P
+
+  function setup(view) {
+    const { narrow, L } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 716 : 474
+    const chat = narrow ? [10, 34, 330, 204] : [14, 38, 226, 422]
+    const desk = narrow ? [10, 274, 330, 432] : [258, 38, 450, 422]
+    const [dx, dy] = desk
+    const home = narrow ? [dx + 36, dy + 46] : [dx + 44, dy + 56]
+    const folder = narrow ? [dx + 8, dy + 108, 314, 316] : [dx + 14, dy + 124, 422, 286]
+    const [fx, fy] = folder
+    const small = narrow ? [50, 64] : [54, 68]
+    const top = fy + (narrow ? 58 : 54)
+    const cols = narrow ? [44, 126, 196, 266] : [58, 172, 258, 344]
+    const low = fy + (narrow ? 208 : 190)
+    const files = {
+      rule: { x: fx + cols[0], y: top, w: small[0], h: small[1], name: 'AGENTS.md' },
+      index: { x: fx + (narrow ? 66 : 84), y: low, w: narrow ? 76 : 84, h: 98, name: L('목차.md', 'index.md') },
+      made: { x: fx + (narrow ? 212 : 258), y: low, w: narrow ? 116 : 132, h: 112, name: L('비교.md', 'compare.md') },
+    }
+    for (let i = 0; i < 3; i++) files['p' + i] = { x: fx + cols[i + 1], y: top, w: small[0], h: small[1], name: L(`논문${i + 1}.pdf`, `paper${i + 1}.pdf`) }
+
+    // 대화. 묻는 말과 답이 번갈아 쌓인다.
+    const talk = [
+      { me: 1, t: 0.9, h: 82, ask: 1 },
+      { me: 0, t: 2.6, h: 92, answer: 1 },
+      { me: 1, t: 5.6, h: 28, rows: [0.5] },
+      { me: 0, t: 6.0, h: 62, rows: [1, 0.9, 0.95, 0.5] },
+      { me: 1, t: 6.6, h: 28, rows: [0.7] },
+      { me: 0, t: 7.0, h: 76, rows: [0.9, 1, 0.85, 0.95, 0.4] },
+      { me: 1, t: 7.6, h: 40, rows: [0.8, 0.5] },
+      { me: 0, t: 8.0, h: 62, rows: [1, 0.85, 0.9, 0.7] },
+      { me: 1, t: 8.5, h: 28, rows: [0.6] },
+      { me: 0, t: 8.8, h: 48, rows: [0.95, 0.9, 0.3] },
+    ]
+    P = { W, H, chat, desk, home, folder, files, talk, narrow }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function box(pen, x, y, w, h, r, fill, stroke, width = 1) {
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    if (fill) {
+      pen.fillStyle = fill
+      pen.fill()
+    }
+    if (stroke) {
+      pen.strokeStyle = stroke
+      pen.lineWidth = width
+      pen.stroke()
+    }
+  }
+  function text(pen, x, y, str, alpha, { size = 12, weight = 400, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.4))
+
+  function paper(pen, x, y, w, h, glow) {
+    if (glow > 0) box(pen, x - 4, y - 4, w + 8, h + 8, 5, rgba(MARK, 0.85 * glow))
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = 9
+    pen.shadowOffsetY = 2.5
+    box(pen, x, y, w, h, 2.5, '#fff')
+    pen.restore()
+    box(pen, x, y, w, h, 2.5, null, 'rgba(38,56,58,0.18)', 0.7)
+  }
+  function badge(pen, x, y, i, r = 8) {
+    pen.fillStyle = rgba(HUE[i], 1)
+    pen.beginPath()
+    pen.arc(x, y, r, 0, Math.PI * 2)
+    pen.fill()
+    text(pen, x, y + 0.36 * r * 1.3, String(i + 1), 1, { size: 1.32 * r, weight: 600, align: 'center', color: [255, 255, 255] })
+  }
+  /** 두 단으로 짠 논문 */
+  function article(pen, x, y, w, h) {
+    const m = 0.12 * w
+    pen.fillStyle = rgba(INK, 0.7)
+    pen.fillRect(x + m, y + 0.1 * h, 0.55 * w, 0.04 * h)
+    pen.fillStyle = rgba(INK, 0.32)
+    const n = 9
+    for (let i = 0; i < n; i++) for (const c of [0, 1]) pen.fillRect(x + m + c * 0.4 * w, y + 0.22 * h + (0.68 * h * i) / n, (c && i === n - 1 ? 0.18 : 0.35) * w, 0.028 * h)
+  }
+
+  function robot(pen, x, y, s, time, busy) {
+    pen.save()
+    pen.translate(x, y + 1.4 * Math.sin(1.8 * time))
+    pen.scale(s, s)
+    if (busy > 0) {
+      pen.fillStyle = rgba(MARK, 0.42 * busy)
+      pen.beginPath()
+      pen.arc(0, -2, 36, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.moveTo(0, -20)
+    pen.lineTo(0, -27)
+    pen.stroke()
+    pen.fillStyle = rgba(TEAL, 1)
+    pen.beginPath()
+    pen.arc(0, -29, 3, 0, Math.PI * 2)
+    pen.fill()
+    box(pen, -25, -20, 50, 38, 10, rgba(TEAL, 1))
+    box(pen, -19, -13, 38, 22, 7, '#fff')
+    pen.fillStyle = rgba(INK, 1)
+    const blink = Math.sin(time * 1.9) > 0.985 ? 0.15 : 1
+    for (const ex of [-8, 8]) {
+      pen.beginPath()
+      pen.ellipse(ex, -2, 2.7, 3.6 * blink, 0, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  /* ---- 챗봇 ---- */
+
+  function chatbot(pen, time, view) {
+    const { chat, talk } = P
+    const [x, y, w, h] = chat
+    box(pen, x, y, w, h, 10, 'rgba(255,255,255,0.92)', 'rgba(38,56,58,0.16)')
+    pen.save()
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 10)
+    pen.clip()
+    // 쌓인 만큼 위로 밀린다. 나중에는 답이 있던 곳까지 거슬러 올라간다.
+    const gap = 11
+    let tall = 14
+    const tops = talk.map((m) => {
+      const at = tall
+      tall += (m.h + gap) * phase(time, m.t, m.t + 0.45)
+      return at
+    })
+    const bottom = Math.max(0, tall + 4 - h)
+    const back = P.narrow ? 62 : 40
+    const scroll = mix(bottom, Math.min(bottom, back), phase(time, LATER + 1, LATER + 3.4))
+    talk.forEach((m, i) => {
+      const come = phase(time, m.t, m.t + 0.45)
+      if (come <= 0) return
+      const top = y + tops[i] - scroll + 8 * (1 - come)
+      if (top > y + h || top + m.h < y) return
+      pen.save()
+      pen.globalAlpha *= come
+      const bw = m.ask ? 164 : m.me ? 112 : Math.min(w - 44, 210)
+      const bx = m.me ? x + w - bw - 14 : x + 12
+      if (m.answer) {
+        const g = phase(time, LATER + 3.2, LATER + 3.8)
+        if (g > 0) box(pen, bx - 4, top - 4, bw + 8, m.h + 8, 13, rgba(MARK, 0.85 * g))
+      }
+      box(pen, bx, top, bw, m.h, 10, m.me ? rgba(INK, 1) : '#eef2f2')
+      if (m.ask) {
+        for (let k = 0; k < 3; k++) {
+          const px = bx + 14 + 32 * k
+          box(pen, px, top + 9, 27, 35, 2, '#fff')
+          article(pen, px, top + 9, 27, 35)
+          badge(pen, px + 25, top + 42, k, 6.5)
+        }
+        text(pen, bx + 13, top + 67, view.L('세 논문을 비교해 줘', 'Compare these papers'), 1, { size: 13, weight: 600, color: [255, 255, 255] })
+      } else if (m.answer) table(pen, bx + 13, top + 13, bw - 26, 66, (k) => phase(time, m.t + 0.5 + 0.2 * k, m.t + 0.9 + 0.2 * k))
+      else m.rows.forEach((v, k) => {
+        pen.fillStyle = m.me ? 'rgba(255,255,255,0.6)' : rgba(INK, 0.24)
+        pen.fillRect(bx + 13, top + 12 + 14 * k, (bw - 26) * v, 3.4)
+      })
+      pen.restore()
+    })
+    // 스크롤 막대
+    if (bottom > 0) {
+      const size = Math.max(26, (h * h) / (tall + 4))
+      const moving = lit(time, LATER + 0.8, LATER + 3.6)
+      box(pen, x + w - 7, y + 5 + ((h - 10 - size) * scroll) / bottom, 3.6, size, 2, rgba(INK, mix(0.2, 0.55, moving)))
+    }
+    pen.restore()
+  }
+
+  /** 논문 세 편을 한 칸씩 채우는 비교표 */
+  function table(pen, x, y, w, h, fill) {
+    const col = w / 3
+    for (let c = 0; c < 3; c++) {
+      const head = fill(c)
+      if (head > 0) {
+        pen.save()
+        pen.globalAlpha *= head
+        badge(pen, x + col * c + 8, y + 7, c, 7.5)
+        pen.restore()
+      }
+      for (let r = 0; r < 3; r++) {
+        const go = fill(3 + r * 3 + c)
+        if (go <= 0) continue
+        pen.fillStyle = rgba(HUE[c], 0.55)
+        const top = y + 0.32 * h + (0.68 * h * r) / 3
+        pen.fillRect(x + col * c, top, (col - 9) * [0.95, 0.8, 1, 0.75, 1, 0.85, 0.9, 0.7, 0.95][r * 3 + c] * go, 3.4)
+        pen.fillRect(x + col * c, top + 6.4, (col - 9) * [0.6, 0.9, 0.5, 0.85, 0.6, 0.7, 0.4, 0.8, 0.6][r * 3 + c] * go, 3.4)
+      }
+    }
+  }
+
+  /* ---- 에이전트 ---- */
+
+  function where(time) {
+    const { files, home } = P
+    const by = (f) => [f.x + f.w / 2 + 2, f.y - f.h / 2 - 2]
+    const path = [
+      [0, home],
+      [RULE[0] - 0.7, by(files.rule), 0.7],
+      ...READ.map((t, i) => [t - 0.6, by(files['p' + i]), 0.6]),
+      [MAKE - 0.6, by(files.made), 0.6],
+      [ASK - 0.5, home, 0.7],
+      [LINK - 0.7, by(files.index), 0.7],
+      [CHECK + 0.9, home, 0.7],
+      [LATER + 1.7, by(files.index), 0.7],
+      [LATER + 3, by(files.made), 0.7],
+    ]
+    let at = path[0][1]
+    for (let i = 1; i < path.length; i++) {
+      const [t, to, d] = path[i]
+      if (time < t) break
+      const e = phase(time, t, t + d)
+      const lift = -14 * Math.sin(Math.PI * e)
+      at = [mix(path[i - 1][1][0], to[0], e), mix(path[i - 1][1][1], to[1], e) + lift]
+    }
+    const away = clamp(Math.hypot(at[0] - home[0], at[1] - home[1]) / 60)
+    return [at[0], at[1], mix(1, 0.56, away)]
+  }
+
+  function say(pen, str, alpha, me) {
+    if (alpha <= 0) return
+    const { home, desk } = P
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = `600 13px ${P.font}`
+    const w = pen.measureText(str).width + 26
+    const x = me ? desk[0] + desk[2] - w - 14 : home[0] + 42
+    const y = home[1] - 22 + 6 * (1 - alpha)
+    box(pen, x, y, w, 31, 12, me ? rgba(INK, 1) : '#fff', me ? null : 'rgba(38,56,58,0.2)')
+    text(pen, x + 13, y + 20.5, str, 1, { size: 13, weight: 600, color: me ? [255, 255, 255] : INK })
+    pen.restore()
+    return [x, y, w]
+  }
+
+  function agent(pen, time, view) {
+    const { desk, folder, files, home, narrow } = P
+    const { L } = view
+    box(pen, ...desk, 10, 'rgba(255,255,255,0.5)', 'rgba(38,56,58,0.16)')
+    // 폴더
+    const [fx, fy, fw, fh] = folder
+    pen.beginPath()
+    pen.roundRect(fx, fy, 96, 30, [8, 8, 0, 0])
+    pen.fillStyle = '#cfe0de'
+    pen.fill()
+    box(pen, fx, fy + 19, fw, fh - 19, [0, 8, 8, 8], '#dbe8e6', null)
+    text(pen, fx + 12, fy + 15, 'llm-wiki', 1, { size: 12.5, weight: 600, color: TEAL })
+
+    // 목차와 비교 문서의 링크
+    const made = phase(time, MAKE, MAKE + 0.5)
+    const joined = phase(time, LINK + 0.6, LINK + 1.2)
+    if (joined > 0) {
+      const a = files.index.x + files.index.w / 2
+      const b = files.made.x - files.made.w / 2
+      const hot = lit(time, LATER + 2.6, END + 9)
+      if (hot > 0) line(pen, a, b, files.index.y, joined, rgba(MARK, 0.9 * hot), 7)
+      line(pen, a, b, files.index.y, joined, rgba(INK, 0.65), 1.6, [5, 4])
+    }
+
+    const glow = {
+      rule: lit(time, ...RULE),
+      index: Math.max(lit(time, LINK, LINK + 1), lit(time, LATER + 2.3, LATER + 3)),
+      made: Math.max(lit(time, MAKE, MAKE + 2.3), phase(time, LATER + 3.6, LATER + 4)),
+    }
+    READ.forEach((t, i) => (glow['p' + i] = Math.max(lit(time, t, t + 0.75), 0.6 * lit(time, MAKE + 0.4 + 0.5 * i, MAKE + 0.8 + 0.5 * i))))
+
+    for (const [key, f] of Object.entries(files)) {
+      const come = key === 'made' ? made : 1
+      if (come <= 0) continue
+      const x = f.x - f.w / 2
+      const y = f.y - f.h / 2
+      pen.save()
+      pen.globalAlpha *= come
+      pen.translate(f.x, f.y)
+      pen.scale(0.85 + 0.15 * come, 0.85 + 0.15 * come)
+      pen.translate(-f.x, -f.y)
+      paper(pen, x, y, f.w, f.h, glow[key])
+      if (key[0] === 'p') {
+        article(pen, x, y, f.w, f.h)
+        badge(pen, x + f.w - 3, y + f.h - 4, +key[1])
+      } else if (key === 'rule') {
+        text(pen, x + 7, y + 15, '#', 1, { size: 11, weight: 600, color: TEAL })
+        for (let i = 0; i < 4; i++) {
+          box(pen, x + 7, y + 22 + 10 * i, 4.6, 4.6, 1, null, rgba(TEAL, 0.9), 1)
+          pen.fillStyle = rgba(INK, 0.36)
+          pen.fillRect(x + 15, y + 23 + 10 * i, (f.w - 23) * [1, 0.75, 0.9, 0.6][i], 2.6)
+        }
+      } else if (key === 'index') {
+        text(pen, x + 9, y + 19, L('# 목차', '# Index'), 1, { size: 12, weight: 600 })
+        for (let i = 0; i < 3; i++) {
+          pen.fillStyle = rgba(TEAL, 0.42)
+          pen.fillRect(x + 9, y + 31 + 12 * i, (f.w - 18) * [0.75, 0.95, 0.6][i], 3.4)
+        }
+        const add = phase(time, LINK + 0.1, LINK + 0.6)
+        if (add > 0) {
+          const str = L('[[비교]]', '[[compare]]')
+          pen.save()
+          pen.beginPath()
+          pen.rect(x, y + 64, 9 + (f.w - 9) * add, 24)
+          pen.clip()
+          text(pen, x + 9, y + 78, str, 1, { size: 11.5, weight: 600, color: TEAL })
+          pen.restore()
+        }
+      } else {
+        text(pen, x + 11, y + 20, L('# 비교', '# Compare'), 1, { size: 12.5, weight: 600 })
+        table(pen, x + 11, y + 31, f.w - 22, 70, (k) => {
+          const t = MAKE + 0.5 + 0.5 * (k % 3) + 0.22 * Math.floor(k / 3) + 0.4
+          return phase(time, t, t + 0.35)
+        })
+      }
+      pen.restore()
+      text(pen, f.x, y + f.h + (key[0] === 'p' || key === 'rule' ? 17 : 17), f.name, come, { size: 11.5, weight: 600, align: 'center' })
+      const ok = key === 'made' ? phase(time, CHECK, CHECK + 0.35) : key === 'index' ? phase(time, CHECK + 0.35, CHECK + 0.7) : 0
+      if (ok > 0) {
+        pen.save()
+        pen.translate(x + 2, y + 2)
+        pen.scale(ok, ok)
+        pen.fillStyle = rgba(TEAL, 1)
+        pen.beginPath()
+        pen.arc(0, 0, 9.5, 0, Math.PI * 2)
+        pen.fill()
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 2.2
+        pen.lineJoin = pen.lineCap = 'round'
+        pen.beginPath()
+        pen.moveTo(-4, 0.4)
+        pen.lineTo(-1, 3.6)
+        pen.lineTo(4.4, -3.2)
+        pen.stroke()
+        pen.lineJoin = 'miter'
+        pen.lineCap = 'butt'
+        pen.restore()
+      }
+    }
+
+    // 논문에서 비교 문서로 옮겨 가는 글
+    for (let i = 0; i < 3; i++)
+      for (let k = 0; k < 5; k++) {
+        const t = clamp((time - MAKE - 0.4 - 0.5 * i - 0.09 * k) / 0.7)
+        if (t <= 0 || t >= 1) continue
+        const e = phase(t, 0, 1)
+        const f = files['p' + i]
+        const m = files.made
+        pen.fillStyle = rgba(HUE[i], 0.95 * (1 - phase(t, 0.85, 1)))
+        pen.fillRect(mix(f.x - 14 + 6 * (k % 3), m.x - m.w / 2 + 14 + ((m.w - 22) / 3) * i, e), mix(f.y + 8 * k - 14, m.y - 2 + 9 * k, e), 17, 3)
+      }
+
+    // 주고받는 말
+    say(pen, narrow ? L('비교해서 비교.md로 남겨 줘', 'Compare them in compare.md') : L('세 논문을 비교해서 비교.md로 남겨 줘', 'Compare the papers and save to compare.md'), lit(time, AGENT + 0.5, ASK - 1), true)
+    const q = say(pen, narrow ? L('목차.md를 고칠까요?', 'Edit index.md?') : L('목차.md에 링크를 더할까요?', 'Add a link to index.md?'), lit(time, ASK, LINK - 0.6), false)
+    if (q) {
+      const alpha = lit(time, ASK + 0.3, LINK - 0.6)
+      const [bx, by, bw] = [q[0] + q[2] + 8, q[1], view.lang === 'en' ? 78 : 58]
+      const press = lit(time, CLICK, CLICK + 0.15)
+      pen.save()
+      pen.globalAlpha *= alpha
+      box(pen, bx + press, by + press, bw - 2 * press, 31 - 2 * press, 9, phase(time, CLICK, CLICK + 0.1) > 0.5 ? rgba(TEAL, 1) : '#fff', rgba(TEAL, 1), 1.6)
+      text(pen, bx + bw / 2, by + 20.5, L('승인', 'Approve'), 1, { size: 13, weight: 600, align: 'center', color: phase(time, CLICK, CLICK + 0.1) > 0.5 ? [255, 255, 255] : TEAL })
+      const m = phase(time, ASK + 0.6, CLICK - 0.1)
+      cursor(pen, mix(bx + bw + 30, bx + bw / 2 + 8, m), mix(by + 78, by + 20, m))
+      pen.restore()
+    }
+    say(pen, narrow ? L('지난번에 비교한 것 보여 줘', 'Show the comparison') : L('지난번에 비교한 것 보여 줘', 'Show me the comparison from last time'), phase(time, LATER + 0.8, LATER + 1.2), true)
+
+    const [rx, ry, s] = where(time)
+    const busy = Math.max(lit(time, AGENT + 1, ASK - 1), lit(time, LINK - 0.6, CHECK + 0.8), lit(time, LATER + 1.6, LATER + 3.8))
+    robot(pen, rx, ry, s, time, busy)
+  }
+
+  function line(pen, a, b, y, grown, color, width, dash) {
+    pen.strokeStyle = color
+    pen.lineWidth = width
+    pen.setLineDash(dash || [])
+    pen.beginPath()
+    pen.moveTo(a, y)
+    pen.lineTo(mix(a, b, grown), y)
+    pen.stroke()
+    pen.setLineDash([])
+  }
+
+  function cursor(pen, x, y) {
+    pen.save()
+    pen.translate(x, y)
+    pen.beginPath()
+    for (const [i, p] of [[0, 0], [0, 17], [4.2, 13.2], [7, 19.4], [9.8, 18.1], [7.1, 12], [12.6, 11.6]].entries()) pen[i ? 'lineTo' : 'moveTo'](...p)
+    pen.closePath()
+    pen.fillStyle = rgba(INK, 1)
+    pen.fill()
+    pen.strokeStyle = '#fff'
+    pen.lineWidth = 1.3
+    pen.stroke()
+    pen.restore()
+  }
+
+  function paint(pen, time, view) {
+    const { W, H, chat, desk } = P
+    const { L } = view
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+    const second = phase(time, AGENT - 0.4, AGENT + 0.4)
+    const both = phase(time, LATER - 0.2, LATER + 0.5)
+    const a = mix(mix(1, 0.42, second), 1, both)
+    const b = mix(0.42, 1, second)
+    const end = phase(time, LAST, LAST + 0.7)
+
+    pen.save()
+    pen.globalAlpha = a
+    chatbot(pen, time, view)
+    pen.restore()
+    pen.save()
+    pen.globalAlpha = b
+    agent(pen, time, view)
+    pen.restore()
+
+    const head = (x, y, w, name, tail, alpha) => {
+      text(pen, x + 4, y - 11, name, alpha, { size: 14, weight: 600 })
+      text(pen, x + w - 4, y - 11, tail, end, { size: 12.5, weight: 600, align: 'right', color: TEAL })
+      if (both > 0 && end < 1) text(pen, x + w - 4, y - 11, L('며칠 뒤', 'A few days later'), both * (1 - end), { size: 12.5, weight: 600, align: 'right', color: [170, 112, 8] })
+    }
+    head(chat[0], chat[1], chat[2], L('챗봇', 'Chatbot'), L('결과는 대화 기록에', 'Result in the chat'), a)
+    head(desk[0], desk[1], desk[2], L('AI 에이전트', 'AI agent'), L('결과는 내 폴더의 파일에', 'Result in my folder'), b)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 716] : [722, 474]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time, { L }) {
+      if (time < 2.5) return L('같은 일을 챗봇과 AI 에이전트에게 맡긴다. 먼저 챗봇에게 논문 세 편을 올리고 비교해 달라고 한다.', 'The same job goes to a chatbot and to an AI agent. First, three papers are given to the chatbot to compare.')
+      if (time < 5.6) return L('챗봇은 대화창에 답을 적는다.', 'The chatbot writes its answer in the chat.')
+      if (time < AGENT - 0.2) return L('답은 대화 기록에 남는다. 대화가 이어지면 위로 밀려난다.', 'The answer stays in the chat history. As the chat goes on, it is pushed up out of view.')
+      if (time < RULE[0] - 0.6) return L('에이전트에게는 결과를 어느 파일로 남길지까지 말한다.', 'The agent is also told which file to leave the result in.')
+      if (time < MAKE - 0.4) return L('에이전트는 폴더의 규칙을 먼저 읽고 필요한 논문을 찾아 차례로 읽는다.', 'The agent reads the rules in the folder first, then finds and reads the papers it needs.')
+      if (time < ASK - 0.3) return L('읽은 내용을 모아 폴더에 새 문서를 만든다.', 'It gathers what it read into a new document in the folder.')
+      if (time < LINK - 0.5) return L('이미 있던 문서를 고치기 전에는 사람에게 승인을 받는다.', 'Before changing an existing document, it asks a person for approval.')
+      if (time < LATER - 0.1) return L('목차에 링크를 더하고 결과가 규칙에 맞는지 검사한다.', 'It adds the link to the index and checks the result against the rules.')
+      if (time < LAST) return L('며칠 뒤 그 결과가 다시 필요하다. 챗봇에서는 지난 대화를 거슬러 올라가고, 에이전트는 목차를 따라 문서를 연다.', 'Days later the result is needed again. In the chatbot you scroll back through the chat. The agent follows the index and opens the document.')
+      return L('둘의 차이는 결과가 남는 곳이다. 챗봇의 답은 대화 기록에, 에이전트의 결과는 내 폴더의 파일에 남는다.', 'The difference is where the result stays: in the chat history, or as a file in my own folder.')
+    },
+    alt: ({ L }) =>
+      L(
+        '왼쪽의 챗봇은 논문 세 편을 비교한 답을 대화창에 적고, 그 답은 이어진 대화에 밀려 올라간다. 오른쪽의 AI 에이전트는 폴더의 규칙과 논문을 읽고 비교 문서를 만든 뒤 승인을 받아 목차에 링크를 더한다. 며칠 뒤 챗봇에서는 지난 대화를 거슬러 올라가 답을 찾고 에이전트는 폴더의 문서를 연다.',
+        'On the left a chatbot writes a comparison of three papers in the chat, and later messages push it out of view. On the right an AI agent reads the rules and papers in a folder, creates a comparison document, and after approval links it from the index. Days later the chat must be scrolled back, while the agent opens the document in the folder.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
