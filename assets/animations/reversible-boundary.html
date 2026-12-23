@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>되돌릴 수 있는 일과 되돌리기 어려운 일</title>
+</head>
+<body>
+<noscript><img src="reversible-boundary.png" alt="초안은 묻지 않고 쓰고, 덮어쓰기와 메일은 확인 창에서 멈추는 AI 에이전트" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 13장. 되돌릴 수 있는가로 나누는 경계.
+ *
+ * 에이전트가 위키 폴더 안에서 문서를 읽고 초안을 쓴다. 사람이 초안을 휴지통에 버리면 폴더는 처음과
+ * 같아진다. 그래서 이 일에는 확인 창이 뜨지 않는다. 문서 네 개를 덮어쓰려는 새 문서는 원래 문서 위에서
+ * 멈추고, 메일은 폴더의 가장자리에서 멈춘다. 사람은 확인 창에서 실제로 바뀌는 것을 읽고 앞의 것은
+ * 거절하고 뒤의 것은 승인한다. 노란색은 지금 읽거나 쓰는 부분이다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const TEAL = [45, 106, 106]
+  const BRICK = [178, 72, 52]
+  const WHITE = [255, 255, 255]
+  const HUE = [[214, 106, 84], [92, 126, 178], [58, 142, 128], [150, 112, 168]]
+  const NAME = ['A', 'B', 'C', 'D']
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.4))
+
+  // 시각(초)
+  const READ = [[0, 0.9], [2, 2]] // [문서, 읽기 시작]
+  const DRAFT = 3.3
+  const GRAB = 6.9 // 사람이 초안을 집는 때
+  const DROP = 8.1 // 휴지통에 떨어지는 때
+  const AGAIN = 10
+  const OVER = 13 // 새 문서가 원래 문서 위로 가는 때
+  const ASK1 = 14.5
+  const NO = 20.6
+  const MAIL = 22.6
+  const ASK2 = 24.6
+  const YES = 29
+  const END = 34
+
+  let P
+
+  function setup(view) {
+    const { narrow } = view
+    P = narrow
+      ? {
+          W: 350, H: 626,
+          folder: [8, 32, 334, 324],
+          pw: 70, ph: 86, pages: [0, 1, 2, 3].map((i) => [55 + 80 * i, 94]),
+          agent: [58, 262], draft: [172, 264], dw: 86, dh: 108, bin: [306, 318],
+          inbox: [8, 398, 122, 150], win: [140, 386, 202, 232],
+          gate: [69, 356], slot: [69, 446], enter: [360, 470],
+          tags: { draft: [276, 246], over: [175, 176], mail: [69, 583] },
+        }
+      : {
+          W: 722, H: 470,
+          folder: [14, 36, 458, 420],
+          pw: 90, ph: 110, pages: [0, 1, 2, 3].map((i) => [84 + 106 * i, 116]),
+          agent: [92, 340], draft: [246, 344], dw: 110, dh: 138, bin: [428, 410],
+          inbox: [502, 40, 206, 150], win: [502, 218, 206, 238],
+          gate: [461, 92], slot: [605, 84], enter: [740, 380],
+          tags: { draft: [368, 322], over: [243, 224], mail: [605, 156] },
+        }
+    P.narrow = narrow
+    const [wx, wy, ww, wh] = P.win
+    P.no = [wx + 12, wy + wh - 36, (ww - 32) / 2, 25]
+    P.yes = [wx + 20 + (ww - 32) / 2, wy + wh - 36, (ww - 32) / 2, 25]
+    const mid = ([x, y, w, h]) => [x + w / 2 + 4, y + h / 2 - 6]
+    const read = wx + ww * 0.62
+    // 사람의 포인터가 지나는 자리
+    P.trail = [
+      [GRAB - 1.1, ...P.enter],
+      [GRAB, P.draft[0] + 10, P.draft[1] + 6],
+      [GRAB + 0.2, P.draft[0] + 10, P.draft[1] + 6],
+      [DROP, P.bin[0] + 2, P.bin[1] - 14],
+      [DROP + 0.5, P.bin[0] + 2, P.bin[1] - 14],
+      [DROP + 1.4, ...P.enter],
+      [ASK1 + 0.3, ...P.enter],
+      [ASK1 + 1.1, read, wy + 52],
+      [ASK1 + 2.2, read, wy + 52],
+      [ASK1 + 2.6, read, wy + 100],
+      [ASK1 + 4.2, read, wy + 164],
+      [ASK1 + 5.2, read, wy + 178],
+      [NO - 0.15, ...mid(P.no)],
+      [NO + 0.5, ...mid(P.no)],
+      [NO + 1.4, ...P.enter],
+      [ASK2 + 0.3, ...P.enter],
+      [ASK2 + 1, read, wy + 52],
+      [ASK2 + 1.4, read, wy + 52],
+      [ASK2 + 1.8, read, wy + 90],
+      [ASK2 + 2.3, read, wy + 90],
+      [ASK2 + 2.6, read, wy + 118],
+      [ASK2 + 3, read, wy + 118],
+      [ASK2 + 3.4, read, wy + 156],
+      [ASK2 + 3.8, read, wy + 156],
+      [YES - 0.15, ...mid(P.yes)],
+      [YES + 0.5, ...mid(P.yes)],
+      [YES + 1.4, ...P.enter],
+    ]
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha, { size = 12, weight = 400, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function box(pen, x, y, w, h, r, color) {
+    pen.fillStyle = color
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+  }
+  function paper(pen, x, y, w, h, r, blur = 10) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = blur / 4
+    box(pen, x, y, w, h, r, '#fff')
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+  function dotAt(pen, x, y, r, color, alpha = 1) {
+    pen.fillStyle = rgba(color, alpha)
+    pen.beginPath()
+    pen.arc(x, y, r, 0, Math.PI * 2)
+    pen.fill()
+  }
+  /** 에이전트가 읽거나 쓰는 곳을 가리키는 빛 */
+  function beam(pen, to, alpha) {
+    if (alpha <= 0) return
+    pen.strokeStyle = rgba(MARK, 0.9 * alpha)
+    pen.lineWidth = 3
+    pen.beginPath()
+    pen.moveTo(...P.agent)
+    pen.lineTo(...to)
+    pen.stroke()
+  }
+
+  /* ---- 폴더와 문서 ---- */
+
+  function folder(pen, view) {
+    const [x, y, w, h] = P.folder
+    const tab = P.narrow ? 112 : 126
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.14)'
+    pen.shadowBlur = 12
+    pen.shadowOffsetY = 3
+    pen.fillStyle = '#c9dad9'
+    pen.beginPath()
+    pen.roundRect(x, y - 22, tab, 40, 8)
+    pen.roundRect(x, y, w, h, [0, 10, 10, 10])
+    pen.fill()
+    pen.restore()
+    box(pen, x + 5, y + 7, w - 10, h - 12, 7, '#f4f8f7')
+    text(pen, x + 14, y - 5, view.L('내 위키 폴더', 'My wiki folder'), 1, { size: 12.5, weight: 600, color: TEAL })
+  }
+
+  /** 문서 한 장. rows는 줄마다 [너비 비율, 쓴 정도, 새로 쓴 정도] */
+  function sheet(pen, w, h, title, hue, rows, blur) {
+    paper(pen, -w / 2, -h / 2, w, h, 3, blur)
+    const x = -w / 2 + 10
+    text(pen, x, -h / 2 + 20, '#', 0.8, { size: 12.5, weight: 600, color: hue })
+    text(pen, x + 11, -h / 2 + 20, title, 1, { size: 12.5, weight: 600 })
+    rows.forEach(([len, go, fresh], i) => {
+      if (go <= 0) return
+      pen.fillStyle = rgba(INK.map((v, c) => mix(v, DEEP[c], fresh)), mix(0.32, 1, fresh))
+      pen.fillRect(x, -h / 2 + 32 + 10 * i, (w - 20) * len * go, 3)
+    })
+  }
+  const OLD = [0.98, 0.86, 1, 0.8, 0.94, 0.62, 0.9]
+  const NEW = [0.7, 1, 0.9, 0.96, 0.55, 0.88, 0.7]
+  const topic = (i, view) => view.L(`${NAME[i]} 주제`, `Topic ${NAME[i]}`)
+
+  function pages(pen, time, view) {
+    const { pw, ph } = P
+    const count = P.narrow ? 5 : 7
+    P.pages.forEach(([x, y], i) => {
+      const on = Math.max(...READ.map(([k, at]) => (k === i ? lit(time, at, at + 0.7) : 0)))
+      pen.save()
+      pen.translate(x, y)
+      if (on > 0) box(pen, -pw / 2 - 4, -ph / 2 - 4, pw + 8, ph + 8, 5, rgba(MARK, 0.85 * on))
+      sheet(pen, pw, ph, topic(i, view), HUE[i], OLD.slice(0, count).map((v, k) => [OLD[(k + 2 * i) % 7], 1, 0]))
+      pen.restore()
+    })
+  }
+
+  /** 원래 문서를 덮으려다 그 위에서 멈춘 새 문서 */
+  function overs(pen, time, view) {
+    const { pw, ph, agent } = P
+    const count = P.narrow ? 5 : 7
+    P.pages.forEach(([x, y], i) => {
+      const go = phase(time, OVER + 0.13 * i, OVER + 0.9 + 0.13 * i)
+      const back = phase(time, NO + 0.35 + 0.06 * i, NO + 1.15 + 0.06 * i)
+      if (go <= 0 || back >= 1) return
+      const near = go * (1 - back)
+      const bob = 1.6 * Math.sin(2.6 * time + i)
+      pen.save()
+      pen.globalAlpha = Math.min(1, 3 * near)
+      pen.translate(mix(agent[0], x + 9, near), mix(agent[1], y + (P.narrow ? 15 : 20) + bob, near))
+      pen.rotate(0.05)
+      pen.scale(mix(0.25, 1, near), mix(0.25, 1, near))
+      box(pen, -pw / 2 - 2.5, -ph / 2 - 2.5, pw + 5, ph + 5, 5, rgba(MARK, 0.95))
+      sheet(pen, pw, ph, topic(i, view), HUE[i], NEW.slice(0, count).map((v, k) => [NEW[(k + 3 * i) % 7], 1, 1]), 18)
+      pen.restore()
+    })
+  }
+
+  function draftSheet(pen, time, view, at, gone) {
+    const come = phase(time, at, at + 0.4)
+    if (come <= 0) return
+    const { dw, dh, draft, bin } = P
+    let [x, y] = draft
+    let s = 1
+    let alpha = come
+    if (gone && time > GRAB + 0.2) {
+      const [px, py] = pointer(time)
+      const e = phase(time, GRAB + 0.2, DROP)
+      const fall = phase(time, DROP, DROP + 0.45)
+      x = mix(px - 10, bin[0], fall)
+      y = mix(py - 6, bin[1], fall)
+      s = mix(mix(1, 0.42, e), 0.12, fall)
+      alpha = 1 - phase(time, DROP + 0.25, DROP + 0.45)
+      if (alpha <= 0) return
+    }
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.translate(x, y)
+    pen.scale(s, s)
+    const writing = lit(time, at + 0.1, at + 2)
+    if (writing > 0) box(pen, -dw / 2 - 4, -dh / 2 - 4, dw + 8, dh + 8, 5, rgba(MARK, 0.85 * writing))
+    const count = P.narrow ? 7 : 10
+    const step = 1.5 / count
+    const set = gone ? OLD : NEW
+    const rows = Array.from({ length: count }, (_, k) => {
+      const from = at + 0.35 + step * k
+      return [set[(k + 1) % 7], phase(time, from, from + 0.3), 1 - phase(time, from + 0.6, from + 1.3)]
+    })
+    sheet(pen, dw, dh, view.L('초안', 'Draft'), TEAL, rows, 12)
+    pen.restore()
+  }
+
+  function trash(pen, time) {
+    const [x, y] = P.bin
+    const open = lit(time, DROP - 0.5, DROP + 0.5)
+    pen.save()
+    pen.translate(x, y)
+    pen.strokeStyle = rgba(INK, 0.62)
+    pen.fillStyle = '#fff'
+    pen.lineWidth = 1.6
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    pen.moveTo(-11, -9)
+    pen.lineTo(-8.5, 15)
+    pen.lineTo(8.5, 15)
+    pen.lineTo(11, -9)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    for (const v of [-3.6, 3.6]) {
+      pen.beginPath()
+      pen.moveTo(v, -3)
+      pen.lineTo(v * 0.86, 10)
+      pen.stroke()
+    }
+    pen.translate(13, -12)
+    pen.rotate(0.75 * open)
+    pen.beginPath()
+    pen.moveTo(-27, 0)
+    pen.lineTo(1, 0)
+    pen.moveTo(-17, 0)
+    pen.lineTo(-17, -4)
+    pen.lineTo(-9, -4)
+    pen.lineTo(-9, 0)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /* ---- 바깥의 편지함과 메일 ---- */
+
+  function envelope(pen, x, y, w, h, glow = 0) {
+    if (glow > 0) box(pen, x - w / 2 - 4, y - h / 2 - 4, w + 8, h + 8, 5, rgba(MARK, 0.9 * glow))
+    paper(pen, x - w / 2, y - h / 2, w, h, 2.5, w > 30 ? 10 : 3)
+    pen.strokeStyle = rgba(INK, 0.6)
+    pen.lineWidth = w > 30 ? 1.3 : 0.9
+    pen.beginPath()
+    pen.moveTo(x - w / 2 + 1, y - h / 2 + 1.5)
+    pen.lineTo(x, y + h * 0.1)
+    pen.lineTo(x + w / 2 - 1, y - h / 2 + 1.5)
+    pen.stroke()
+  }
+
+  function inbox(pen, time, view) {
+    const [x, y, w, h] = P.inbox
+    const come = phase(time, YES + 1.1, YES + 1.6)
+    paper(pen, x, y, w, h, 6, 12)
+    box(pen, x, y, w, 26, [6, 6, 0, 0], '#dfe8e8')
+    text(pen, x + 10, y + 17.5, view.L('동료의 편지함', "Colleague's inbox"), 1, { size: P.narrow && view.lang === 'en' ? 11 : 12, weight: 600 })
+    const row = (ry, alpha, fresh) => {
+      if (fresh) box(pen, x + 5, ry - 13, w - 10, 26, 4, rgba(MARK, 0.55 * alpha))
+      pen.save()
+      pen.globalAlpha = alpha
+      envelope(pen, x + 22, ry, 20, 14)
+      pen.restore()
+      if (fresh) text(pen, x + 40, ry + 4.2, view.L('초안.md', 'Draft.md'), alpha, { size: 12, weight: 600 })
+      else {
+        pen.fillStyle = rgba(INK, 0.3 * alpha)
+        pen.fillRect(x + 40, ry - 5, (w - 52) * 0.6, 3)
+        pen.fillRect(x + 40, ry + 2, (w - 52) * 0.9, 3)
+      }
+    }
+    pen.save()
+    pen.beginPath()
+    pen.rect(x, y + 26, w, h - 26)
+    pen.clip()
+    for (let i = 0; i < 2; i++) row(P.slot[1] + 31 * (i + come), 1 - (i ? come : 0), false)
+    pen.restore()
+    row(P.slot[1], come, true)
+  }
+
+  function letter(pen, time, view) {
+    const { draft, gate, slot, inbox: [ix] } = P
+    const made = phase(time, MAIL, MAIL + 0.6)
+    if (made <= 0 || time > YES + 1.5) return
+    const go = phase(time, MAIL + 0.7, MAIL + 1.8)
+    const out = phase(time, YES + 0.35, YES + 1.25)
+    const bob = go >= 1 && out <= 0 ? 1.5 * Math.sin(3 * time) : 0
+    const x = mix(mix(draft[0], gate[0], go), ix + 22, out)
+    const y = mix(mix(draft[1], gate[1], go) - (P.narrow ? 0 : 34 * Math.sin(Math.PI * go)), slot[1], out) + bob
+    const s = mix(1, 0.4, out)
+    pen.save()
+    pen.globalAlpha = made * (1 - phase(time, YES + 1.2, YES + 1.5))
+    envelope(pen, x, y, 52 * s, 36 * s, 1)
+    pen.restore()
+    // 폴더의 가장자리에서 멈춘다.
+    const stop = lit(time, MAIL + 1.6, YES + 0.2)
+    if (stop > 0) {
+      pen.strokeStyle = rgba(BRICK, stop)
+      pen.lineWidth = 3.5
+      pen.lineCap = 'round'
+      pen.beginPath()
+      if (P.narrow) {
+        pen.moveTo(gate[0] - 44, gate[1] + 25)
+        pen.lineTo(gate[0] + 44, gate[1] + 25)
+      } else {
+        pen.moveTo(gate[0] + 34, gate[1] - 34)
+        pen.lineTo(gate[0] + 34, gate[1] + 34)
+      }
+      pen.stroke()
+      pen.lineCap = 'butt'
+    }
+  }
+
+  /* ---- 확인 창 ---- */
+
+  function dialog(pen, time, view, at, close, draw, pressed) {
+    const come = phase(time, at, at + 0.35) * (1 - (close ? phase(time, close, close + 0.35) : 0))
+    if (come <= 0) return
+    const [x, y, w, h] = P.win
+    const { L } = view
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(x + w / 2, y + h / 2)
+    pen.scale(0.94 + 0.06 * come, 0.94 + 0.06 * come)
+    pen.translate(-x - w / 2, -y - h / 2)
+    paper(pen, x, y, w, h, 8, 22)
+    box(pen, x, y, w, 28, [8, 8, 0, 0], rgba(INK, 1))
+    text(pen, x + 12, y + 19, L('실행할까요?', 'Allow this?'), 1, { size: 12.5, weight: 600, color: WHITE })
+    draw(x, y, w)
+    for (const [name, [bx, by, bw, bh], label, color] of [['no', P.no, L('거절', 'Deny'), BRICK], ['yes', P.yes, L('승인', 'Approve'), TEAL]]) {
+      const hit = pressed.what === name ? phase(time, pressed.at, pressed.at + 0.12) : 0
+      const other = pressed.what !== name ? phase(time, pressed.at, pressed.at + 0.3) : 0
+      const dip = hit * (1 - phase(time, pressed.at + 0.12, pressed.at + 0.35))
+      pen.save()
+      pen.globalAlpha *= 1 - 0.6 * other
+      box(pen, bx + dip, by + dip, bw - 2 * dip, bh - 2 * dip, 5, rgba(color, 0.1 + 0.9 * hit))
+      pen.strokeStyle = rgba(color, 0.8)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.roundRect(bx + dip, by + dip, bw - 2 * dip, bh - 2 * dip, 5)
+      pen.stroke()
+      text(pen, bx + bw / 2, by + 17, label, 1, { size: 12.5, weight: 600, align: 'center', color: color.map((v) => mix(v, 255, hit)) })
+      pen.restore()
+    }
+    pen.restore()
+  }
+  const glow = (pen, x, y, w, h, a) => a > 0 && box(pen, x, y, w, h, 3, rgba(MARK, 0.75 * a))
+
+  function dialogs(pen, time, view) {
+    const { L } = view
+    dialog(pen, time, view, ASK1, NO + 0.45, (x, y, w) => {
+      const t = time - ASK1
+      glow(pen, x + 7, y + 37, w - 14, 22, lit(t, 0.9, 2.2))
+      text(pen, x + 12, y + 52.5, L('A 주제 고치기', 'Edit topic A'), 1, { size: 13, weight: 600 })
+      text(pen, x + 12, y + 77, L('실제로 덮어쓰는 파일', 'Files it will overwrite'), 0.72, { size: 11.5 })
+      NAME.forEach((n, i) => {
+        const ry = y + 97 + 20 * i
+        glow(pen, x + 7, ry - 13, w - 14, 19, lit(t, 2.6 + 0.4 * i, 4.6))
+        dotAt(pen, x + 17, ry - 4, 4, HUE[i])
+        text(pen, x + 28, ry, `${topic(i, view)}.md`, 1, { size: 12 })
+      })
+      const sum = phase(t, 4.6, 4.9)
+      text(pen, x + 12, y + 184, L('파일 4개', '4 files'), sum, { size: 13, weight: 600, color: BRICK })
+    }, { what: 'no', at: NO })
+    dialog(pen, time, view, ASK2, 0, (x, y, w) => {
+      const t = time - ASK2
+      glow(pen, x + 7, y + 37, w - 14, 22, lit(t, 0.8, 1.5))
+      text(pen, x + 12, y + 52.5, L('초안을 메일로 보내기', 'Email the draft'), 1, { size: 13, weight: 600 })
+      ;[[L('받는 사람', 'To'), L('동료', 'Colleague')], [L('첨부', 'Attached'), L('초안.md', 'Draft.md')], [L('내용', 'Message'), '']].forEach(([k, v], i) => {
+        const ry = y + 86 + 28 * i
+        glow(pen, x + 7, ry - 14, w - 14, i === 2 ? 46 : 21, lit(t, 1.8 + 0.7 * i, 2.4 + 0.7 * i))
+        text(pen, x + 12, ry, k, 0.72, { size: 11.5 })
+        if (v) text(pen, x + 76, ry, v, 1, { size: 12.5, weight: 600 })
+        else for (let r = 0; r < 4; r++) {
+          pen.fillStyle = rgba(INK, 0.34)
+          pen.fillRect(x + 76, ry - 6 + 9 * r, (w - 90) * [1, 0.9, 0.96, 0.5][r], 3)
+        }
+      })
+    }, { what: 'yes', at: YES })
+  }
+
+  /* ---- 사람의 포인터 ---- */
+
+  function pointer(time) {
+    const tr = P.trail
+    if (time <= tr[0][0]) return tr[0].slice(1)
+    for (let i = 1; i < tr.length; i++)
+      if (time < tr[i][0]) {
+        const e = phase(time, tr[i - 1][0], tr[i][0])
+        return [1, 2].map((k) => mix(tr[i - 1][k], tr[i][k], e))
+      }
+    return tr[tr.length - 1].slice(1)
+  }
+  function cursor(pen, time, view) {
+    const [x, y] = pointer(time)
+    if (x >= P.enter[0]) return
+    pen.save()
+    pen.translate(x, y)
+    pen.fillStyle = rgba(INK, 1)
+    pen.strokeStyle = '#fff'
+    pen.lineWidth = 1.6
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    ;[[0, 0], [0, 17], [4.4, 13.2], [7.4, 19.6], [10.4, 18.2], [7.5, 12], [13, 11.6]].forEach((p, i) => pen[i ? 'lineTo' : 'moveTo'](...p))
+    pen.closePath()
+    pen.stroke()
+    pen.fill()
+    const word = view.L('나', 'Me')
+    pen.font = `600 12px ${P.font}`
+    const w = pen.measureText(word).width + 14
+    box(pen, 13, 16, w, 20, 10, rgba(INK, 1))
+    text(pen, 13 + w / 2, 30.3, word, 1, { size: 12, weight: 600, align: 'center', color: WHITE })
+    pen.restore()
+  }
+
+  /* ---- 에이전트 ---- */
+
+  function robot(pen, time, busy, view) {
+    const [x, y] = P.agent
+    pen.save()
+    pen.translate(x, y + 1.5 * Math.sin(1.7 * time))
+    if (busy > 0) dotAt(pen, 0, 0, 39 + 2 * Math.sin(5 * time), MARK, 0.42 * busy)
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.moveTo(0, -20)
+    pen.lineTo(0, -27)
+    pen.stroke()
+    dotAt(pen, 0, -29, 3, TEAL)
+    box(pen, -25, -20, 50, 38, 10, rgba(TEAL, 1))
+    box(pen, -19, -13, 38, 22, 7, '#fff')
+    const blink = Math.sin(time * 1.9) > 0.985 ? 0.15 : 1
+    pen.fillStyle = rgba(INK, 1)
+    for (const ex of [-8, 8]) {
+      pen.beginPath()
+      pen.ellipse(ex, -2, 2.7, 3.6 * blink, 0, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.restore()
+    text(pen, x, y + 35, view.L('AI 에이전트', 'AI agent'), 0.92, { size: 12, weight: 600, align: 'center' })
+  }
+
+  /** 하는 일, 되돌릴 수 있는지, 그래서 묻는지를 적은 이름표 */
+  function tag(pen, [x, y], good, name, alpha, view) {
+    if (alpha <= 0) return
+    const { L } = view
+    const rows = [name, good ? L('되돌릴 수 있다', 'Can be undone') : L('되돌리기 어렵다', 'Hard to undo'), good ? L('묻지 않고 한다', 'Goes ahead') : L('멈추고 묻는다', 'Stops and asks')]
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.translate(0, 6 * (1 - alpha))
+    pen.font = `600 12.5px ${P.font}`
+    const w = Math.max(...rows.map((v) => pen.measureText(v).width)) + 20
+    box(pen, x - w / 2, y - 27, w, 54, 6, rgba(good ? TEAL : BRICK, 1))
+    rows.forEach((v, i) => text(pen, x, y - 10 + 15.5 * i, v, 1, { size: i ? 12 : 12.5, weight: i ? 400 : 600, align: 'center', color: WHITE }))
+    pen.restore()
+  }
+
+  /* ---- 장면 ---- */
+
+  function paint(pen, time, view) {
+    const { W, H, tags } = P
+    pen.globalAlpha = 1
+    pen.globalCompositeOperation = 'source-over'
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+    folder(pen, view)
+    for (const [i, at] of READ) beam(pen, P.pages[i], lit(time, at, at + 0.7))
+    beam(pen, P.draft, Math.max(lit(time, DRAFT, DRAFT + 2), lit(time, AGAIN, AGAIN + 2)))
+    trash(pen, time)
+    pages(pen, time, view)
+    inbox(pen, time, view)
+    draftSheet(pen, time, view, AGAIN, false)
+    draftSheet(pen, time, view, DRAFT, true)
+    const busy = Math.max(lit(time, 0.8, DRAFT + 2), lit(time, AGAIN, AGAIN + 2), lit(time, OVER - 0.4, OVER + 1), lit(time, MAIL - 0.3, MAIL + 1.2))
+    robot(pen, time, busy, view)
+    overs(pen, time, view)
+    tag(pen, tags.draft, true, view.L('초안 쓰기', 'Write a draft'), phase(time, DROP + 0.9, DROP + 1.4), view)
+    tag(pen, tags.over, false, view.L('덮어쓰기', 'Overwrite'), phase(time, ASK1 + 0.1, ASK1 + 0.6), view)
+    dialogs(pen, time, view)
+    letter(pen, time, view)
+    tag(pen, tags.mail, false, view.L('메일 보내기', 'Send an email'), phase(time, YES + 2, YES + 2.5), view)
+    cursor(pen, time, view)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 626] : [722, 470]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time, { L }) {
+      if (time < GRAB - 1) return L('에이전트가 폴더 안의 문서를 읽고 초안을 쓴다. 확인 창은 뜨지 않는다.', 'The agent reads pages in the folder and writes a draft. No confirmation window appears.')
+      if (time < AGAIN) return L('초안이 마음에 들지 않으면 지우면 된다. 폴더는 처음과 같아진다.', 'If I do not like the draft, I delete it. The folder is just as it was.')
+      if (time < OVER) return L('에이전트가 초안을 다시 쓴다. 되돌릴 수 있는 일은 묻지 않고 맡긴다.', 'The agent writes it again. Work that can be undone needs no question.')
+      if (time < ASK1 + 2.4) return L('이미 있는 문서를 덮어쓰면 이전 내용이 사라진다. 그래서 에이전트는 쓰기 직전에 멈추고 묻는다.', 'Overwriting a page erases what was there. So the agent stops just before writing and asks.')
+      if (time < MAIL - 0.2) return L('요약에는 A 주제만 있지만 실제로는 문서 네 개를 덮어쓴다. 예상보다 많으므로 거절한다.', 'The summary names only topic A, but four pages would be overwritten. Too many, so I deny it.')
+      if (time < YES) return L('메일은 폴더 밖으로 나가기 전에 멈춘다. 받는 사람과 첨부와 내용을 읽고 승인한다.', 'An email stops before it leaves the folder. I read the recipient, attachment and message, then approve.')
+      return L('나간 메일은 동료의 편지함에 남는다. 지워서 되돌릴 수 없으므로 보내기 전에 사람이 본다.', "A sent email stays in the colleague's inbox. It cannot be taken back, so a person looks before it goes.")
+    },
+    alt: ({ L }) =>
+      L(
+        'AI 에이전트가 위키 폴더에서 문서를 읽고 초안을 쓰는 동안에는 확인 창이 뜨지 않는다. 사람이 초안을 휴지통에 버리면 폴더는 처음과 같아진다. 에이전트가 문서 네 개를 덮어쓰려 할 때는 멈추고 확인 창을 띄운다. 요약에는 한 문서만 있어서 사람이 거절한다. 메일도 폴더의 가장자리에서 멈추고, 사람이 받는 사람과 첨부와 내용을 읽고 승인한 뒤에 동료의 편지함으로 간다.',
+        "While an AI agent reads pages and writes a draft in the wiki folder, no confirmation window appears. A person drops the draft in the trash and the folder is as it was. When the agent is about to overwrite four pages, it stops and shows a window; the summary named only one page, so the person denies it. An email also stops at the edge of the folder and goes to a colleague's inbox only after the person has read the recipient, attachment and message and approved it."
+      ),
+  })
+})()
+</script>
+</body>
+</html>
