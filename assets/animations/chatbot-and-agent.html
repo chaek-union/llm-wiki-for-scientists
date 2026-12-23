@@ -14,8 +14,8 @@
  *
  * 같은 일을 챗봇과 에이전트에게 맡긴다. 챗봇의 답은 대화 기록에 남아 새 대화에 밀려 올라간다.
  * 에이전트는 폴더의 규칙과 논문을 읽고 새 문서를 만들고, 있던 문서를 고치기 전에 승인을 받는다.
- * 며칠 뒤 챗봇에서는 지난 대화를 거슬러 올라가고 에이전트는 폴더의 문서를 연다. 노란색은 지금
- * 읽거나 쓰는 부분이다.
+ * 며칠 뒤 챗봇에서는 대화 기록을 검색해 답을 찾고 에이전트는 폴더의 문서를 연다. 둘 다 결과를
+ * 찾지만 결과가 있는 곳이 다르다. 노란색은 지금 읽거나 쓰는 부분이다.
  */
 (() => {
   const { clamp, mix, phase } = motion
@@ -48,16 +48,16 @@
     const desk = narrow ? [10, 274, 330, 432] : [258, 38, 450, 422]
     const [dx, dy] = desk
     const home = narrow ? [dx + 36, dy + 46] : [dx + 44, dy + 56]
-    const folder = narrow ? [dx + 8, dy + 108, 314, 316] : [dx + 14, dy + 124, 422, 286]
+    const folder = narrow ? [dx + 8, dy + 108, 314, 316] : [dx + 14, dy + 112, 422, 298]
     const [fx, fy] = folder
     const small = narrow ? [50, 64] : [54, 68]
-    const top = fy + (narrow ? 58 : 54)
-    const cols = narrow ? [44, 126, 196, 266] : [58, 172, 258, 344]
-    const low = fy + (narrow ? 208 : 190)
+    const top = fy + (narrow ? 66 : 68)
+    const cols = narrow ? [44, 126, 196, 266] : [56, 180, 272, 364]
+    const low = fy + (narrow ? 216 : 208)
     const files = {
       rule: { x: fx + cols[0], y: top, w: small[0], h: small[1], name: 'AGENTS.md' },
-      index: { x: fx + (narrow ? 66 : 84), y: low, w: narrow ? 76 : 84, h: 98, name: L('목차.md', 'index.md') },
-      made: { x: fx + (narrow ? 212 : 258), y: low, w: narrow ? 116 : 132, h: 112, name: L('비교.md', 'compare.md') },
+      index: { x: fx + (narrow ? 57 : 71), y: low, w: narrow ? 76 : 84, h: 98, name: L('목차.md', 'index.md') },
+      made: { x: fx + (narrow ? 227 : 311), y: low, w: narrow ? 128 : 160, h: 112, name: L('비교.md', 'compare.md') },
     }
     for (let i = 0; i < 3; i++) files['p' + i] = { x: fx + cols[i + 1], y: top, w: small[0], h: small[1], name: L(`논문${i + 1}.pdf`, `paper${i + 1}.pdf`) }
 
@@ -166,11 +166,31 @@
     const { chat, talk } = P
     const [x, y, w, h] = chat
     box(pen, x, y, w, h, 10, 'rgba(255,255,255,0.92)', 'rgba(38,56,58,0.16)')
+    // 넓은 배치에는 아래에 입력창이 있다. 며칠 뒤에는 위에 검색창이 열린다.
+    const foot = P.narrow ? 0 : 44
+    const open = 38 * phase(time, LATER + 0.2, LATER + 0.6)
+    if (foot) {
+      box(pen, x + 10, y + h - 37, w - 20, 28, 14, '#fff', 'rgba(38,56,58,0.24)')
+      text(pen, x + 23, y + h - 18.6, view.L('메시지 입력', 'Message'), 0.42, { size: 12 })
+      pen.fillStyle = rgba(INK, 0.8)
+      pen.beginPath()
+      pen.arc(x + w - 24, y + h - 23, 9.5, 0, Math.PI * 2)
+      pen.fill()
+      pen.strokeStyle = '#fff'
+      pen.lineWidth = 1.8
+      pen.beginPath()
+      pen.moveTo(x + w - 24, y + h - 18.5)
+      pen.lineTo(x + w - 24, y + h - 27)
+      pen.moveTo(x + w - 27.6, y + h - 23.8)
+      pen.lineTo(x + w - 24, y + h - 27.4)
+      pen.lineTo(x + w - 20.4, y + h - 23.8)
+      pen.stroke()
+    }
     pen.save()
     pen.beginPath()
-    pen.roundRect(x, y, w, h, 10)
+    pen.roundRect(x, y + open, w, h - foot - open, open || foot ? [open ? 0 : 10, open ? 0 : 10, foot ? 0 : 10, foot ? 0 : 10] : 10)
     pen.clip()
-    // 쌓인 만큼 위로 밀린다. 나중에는 답이 있던 곳까지 거슬러 올라간다.
+    // 쌓인 만큼 위로 밀린다. 나중에는 검색한 답이 있는 곳으로 간다.
     const gap = 11
     let tall = 14
     const tops = talk.map((m) => {
@@ -178,9 +198,9 @@
       tall += (m.h + gap) * phase(time, m.t, m.t + 0.45)
       return at
     })
-    const bottom = Math.max(0, tall + 4 - h)
-    const back = P.narrow ? 62 : 40
-    const scroll = mix(bottom, Math.min(bottom, back), phase(time, LATER + 1, LATER + 3.4))
+    const bottom = Math.max(0, tall + 4 - (h - foot))
+    const back = P.narrow ? 5 : -36
+    const scroll = mix(bottom, Math.min(bottom, back), phase(time, LATER + 1.7, LATER + 3.4))
     talk.forEach((m, i) => {
       const come = phase(time, m.t, m.t + 0.45)
       if (come <= 0) return
@@ -212,10 +232,31 @@
     })
     // 스크롤 막대
     if (bottom > 0) {
-      const size = Math.max(26, (h * h) / (tall + 4))
-      const moving = lit(time, LATER + 0.8, LATER + 3.6)
-      box(pen, x + w - 7, y + 5 + ((h - 10 - size) * scroll) / bottom, 3.6, size, 2, rgba(INK, mix(0.2, 0.55, moving)))
+      const room = h - foot - open - 10
+      const size = Math.max(26, (room * (h - foot)) / (tall + 4))
+      const moving = lit(time, LATER + 1.6, LATER + 3.6)
+      box(pen, x + w - 7, y + open + 5 + (room - size) * clamp(scroll / bottom), 3.6, size, 2, rgba(INK, mix(0.2, 0.55, moving)))
     }
+    pen.restore()
+    if (open > 0) search(pen, x, y, w, open / 38, time, view)
+  }
+
+  /** 대화 기록 검색창 */
+  function search(pen, x, y, w, come, time, view) {
+    pen.save()
+    pen.globalAlpha *= come
+    const glow = lit(time, LATER + 0.6, LATER + 1.8)
+    if (glow > 0) box(pen, x + 7, y + 5, w - 14, 30, 15, rgba(MARK, 0.85 * glow))
+    box(pen, x + 10, y + 8, w - 20, 24, 12, '#fff', 'rgba(38,56,58,0.3)')
+    pen.strokeStyle = rgba(INK, 0.8)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.arc(x + 23, y + 19, 4.4, 0, Math.PI * 2)
+    pen.moveTo(x + 26.3, y + 22.3)
+    pen.lineTo(x + 29.6, y + 25.6)
+    pen.stroke()
+    const word = view.L('세 논문 비교', 'compare papers')
+    text(pen, x + 36, y + 24.2, word.slice(0, Math.round(word.length * clamp((time - LATER - 0.7) / 0.8))), 1, { size: 12, weight: 600 })
     pen.restore()
   }
 
@@ -253,6 +294,7 @@
       [MAKE - 0.6, by(files.made), 0.6],
       [ASK - 0.5, home, 0.7],
       [LINK - 0.7, by(files.index), 0.7],
+      [CHECK - 0.4, by(files.made), 0.5],
       [CHECK + 0.9, home, 0.7],
       [LATER + 1.7, by(files.index), 0.7],
       [LATER + 3, by(files.made), 0.7],
@@ -309,7 +351,7 @@
     }
 
     const glow = {
-      rule: lit(time, ...RULE),
+      rule: Math.max(lit(time, ...RULE), lit(time, CHECK - 0.2, CHECK + 0.8)),
       index: Math.max(lit(time, LINK, LINK + 1), lit(time, LATER + 2.3, LATER + 3)),
       made: Math.max(lit(time, MAKE, MAKE + 2.3), phase(time, LATER + 3.6, LATER + 4)),
     }
@@ -349,22 +391,22 @@
           pen.beginPath()
           pen.rect(x, y + 64, 9 + (f.w - 9) * add, 24)
           pen.clip()
-          text(pen, x + 9, y + 78, str, 1, { size: 11.5, weight: 600, color: TEAL })
+          text(pen, x + 9, y + 78, str, 1, { size: P.narrow ? 11 : 11.5, weight: 600, color: TEAL })
           pen.restore()
         }
       } else {
         text(pen, x + 11, y + 20, L('# 비교', '# Compare'), 1, { size: 12.5, weight: 600 })
         table(pen, x + 11, y + 31, f.w - 22, 70, (k) => {
-          const t = MAKE + 0.5 + 0.5 * (k % 3) + 0.22 * Math.floor(k / 3) + 0.4
+          const t = MAKE + 0.5 + 0.5 * (k % 3) + 0.15 * Math.floor(k / 3) + 0.3
           return phase(time, t, t + 0.35)
         })
       }
       pen.restore()
-      text(pen, f.x, y + f.h + (key[0] === 'p' || key === 'rule' ? 17 : 17), f.name, come, { size: 11.5, weight: 600, align: 'center' })
+      text(pen, f.x, y + f.h + 17, f.name, come, { size: 11.5, weight: 600, align: 'center' })
       const ok = key === 'made' ? phase(time, CHECK, CHECK + 0.35) : key === 'index' ? phase(time, CHECK + 0.35, CHECK + 0.7) : 0
       if (ok > 0) {
         pen.save()
-        pen.translate(x + 2, y + 2)
+        pen.translate(x - 2, y - 2)
         pen.scale(ok, ok)
         pen.fillStyle = rgba(TEAL, 1)
         pen.beginPath()
@@ -397,7 +439,7 @@
       }
 
     // 주고받는 말
-    say(pen, narrow ? L('비교해서 비교.md로 남겨 줘', 'Compare them in compare.md') : L('세 논문을 비교해서 비교.md로 남겨 줘', 'Compare the papers and save to compare.md'), lit(time, AGENT + 0.5, ASK - 1), true)
+    say(pen, narrow ? L('비교해서 비교.md로 남겨 줘', 'Save a comparison to compare.md') : L('세 논문을 비교해서 비교.md로 남겨 줘', 'Compare the papers and save to compare.md'), lit(time, AGENT + 0.5, ASK - 1), true)
     const q = say(pen, narrow ? L('목차.md를 고칠까요?', 'Edit index.md?') : L('목차.md에 링크를 더할까요?', 'Add a link to index.md?'), lit(time, ASK, LINK - 0.6), false)
     if (q) {
       const alpha = lit(time, ASK + 0.3, LINK - 0.6)
@@ -490,13 +532,13 @@
       if (time < ASK - 0.3) return L('읽은 내용을 모아 폴더에 새 문서를 만든다.', 'It gathers what it read into a new document in the folder.')
       if (time < LINK - 0.5) return L('이미 있던 문서를 고치기 전에는 사람에게 승인을 받는다.', 'Before changing an existing document, it asks a person for approval.')
       if (time < LATER - 0.1) return L('목차에 링크를 더하고 결과가 규칙에 맞는지 검사한다.', 'It adds the link to the index and checks the result against the rules.')
-      if (time < LAST) return L('며칠 뒤 그 결과가 다시 필요하다. 챗봇에서는 지난 대화를 거슬러 올라가고, 에이전트는 목차를 따라 문서를 연다.', 'Days later the result is needed again. In the chatbot you scroll back through the chat. The agent follows the index and opens the document.')
+      if (time < LAST) return L('며칠 뒤 그 결과가 다시 필요하다. 챗봇에서는 대화 기록을 검색해 찾고, 에이전트는 목차를 따라 문서를 연다.', 'Days later the result is needed again. In the chatbot you search the chat history. The agent follows the index and opens the document.')
       return L('둘의 차이는 결과가 남는 곳이다. 챗봇의 답은 대화 기록에, 에이전트의 결과는 내 폴더의 파일에 남는다.', 'The difference is where the result stays: in the chat history, or as a file in my own folder.')
     },
     alt: ({ L }) =>
       L(
-        '왼쪽의 챗봇은 논문 세 편을 비교한 답을 대화창에 적고, 그 답은 이어진 대화에 밀려 올라간다. 오른쪽의 AI 에이전트는 폴더의 규칙과 논문을 읽고 비교 문서를 만든 뒤 승인을 받아 목차에 링크를 더한다. 며칠 뒤 챗봇에서는 지난 대화를 거슬러 올라가 답을 찾고 에이전트는 폴더의 문서를 연다.',
-        'On the left a chatbot writes a comparison of three papers in the chat, and later messages push it out of view. On the right an AI agent reads the rules and papers in a folder, creates a comparison document, and after approval links it from the index. Days later the chat must be scrolled back, while the agent opens the document in the folder.'
+        '왼쪽의 챗봇은 논문 세 편을 비교한 답을 대화창에 적고, 그 답은 이어진 대화에 밀려 올라간다. 오른쪽의 AI 에이전트는 폴더의 규칙과 논문을 읽고 비교 문서를 만든 뒤 승인을 받아 목차에 링크를 더한다. 며칠 뒤 챗봇에서는 대화 기록을 검색해 답을 찾고 에이전트는 폴더의 문서를 연다.',
+        'On the left a chatbot writes a comparison of three papers in the chat, and later messages push it out of view. On the right an AI agent reads the rules and papers in a folder, creates a comparison document, and after approval links it from the index. Days later the answer is found by searching the chat history, while the agent opens the document in the folder.'
       ),
   })
 })()
