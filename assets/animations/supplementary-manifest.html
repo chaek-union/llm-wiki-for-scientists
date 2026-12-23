@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>보충 파일을 열어 보고 목록 문서에 적는 과정</title>
+</head>
+<body>
+<noscript><img src="supplementary-manifest.png" alt="보충 파일이 든 폴더, 열어 본 표, 파일마다 내용을 적은 목록 문서" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 8장. 파일 이름이 알려 주지 않는 것과 manifest.
+ *
+ * 논문과 함께 온 보충 파일은 이름만으로 내용을 알 수 없다. AI 에이전트가 하나씩 열면 파일이 표로
+ * 펼쳐지고, 표의 열 이름이 목록 문서로 건너가 그 파일이 무엇인지 적힌다. 나중에 표가 필요하면
+ * 에이전트는 목록 문서만 읽고 파일 하나를 연다. 노란색은 지금 읽거나 쓰는 부분이다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const TEAL = [45, 106, 106]
+  const KIND = { xlsx: [58, 142, 128], docx: [92, 126, 178], pdf: [214, 106, 84] }
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+  const SERIF = "Georgia, 'Times New Roman', serif"
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // 시각(초)
+  const SORT = [2.2, 4] // 논문과 보충 파일이 제자리로 가는 때
+  const NAMES = [4.6, 6.3] // 이름만 훑어보는 때
+  const BLANK = 6.7 // 빈 목록 문서가 생기는 때
+  const FIRST = 8.6 // 첫 파일을 여는 때
+  const ASK = 26
+  const FOUND = 28 // 목록 문서에서 줄을 찾은 때
+  const AGAIN = 29.2 // 그 파일을 다시 여는 때
+  const END = 32.5
+  const PICK = 1 // 다시 여는 파일
+  const IW = 40
+  const IH = 50
+
+  let P
+
+  function setup(view) {
+    const { narrow, L } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 674 : 470
+    const supp = narrow ? { x: 100, y: 40, w: 242, h: 168 } : { x: 14, y: 46, w: 192, h: 286 }
+    const papers = narrow ? { x: 8, y: 40, w: 84, h: 168 } : { x: 14, y: 372, w: 192, h: 84 }
+    const stage = narrow ? { x: 10, y: 226, w: 226, h: 144 } : { x: 222, y: 60, w: 230, h: 178 }
+    const agent = narrow ? [292, 306] : [337, 356]
+    const list = narrow ? { x: 10, y: 404, w: 330, h: 262 } : { x: 468, y: 46, w: 240, h: 410 }
+
+    const files = [
+      {
+        name: 'mmc1.xlsx', dur: 4.9, what: L('코호트 표', 'cohort table'),
+        cols: ['sample', 'age', 'sex', 'diagnosis'], share: [0.27, 0.18, 0.18, 0.37],
+        cells: [['S01', '34', 'F', 'case'], ['S02', '41', 'M', 'control'], ['S03', '29', 'F', 'control'], ['S04', '52', 'M', 'case'], ['S05', '37', 'F', 'case'], ['S06', '45', 'M', 'control']],
+      },
+      {
+        name: 'mmc2.xlsx', dur: 3.6, what: L('차등 발현 결과', 'DE results'),
+        cols: ['gene', 'log2FC', 'padj'], share: [0.36, 0.32, 0.32],
+        cells: [['gene A', '1.82', '0.0004'], ['gene B', '-1.37', '0.002'], ['gene C', '0.95', '0.011'], ['gene D', '-0.88', '0.019'], ['gene E', '0.71', '0.034'], ['gene F', '-0.64', '0.047']],
+      },
+      {
+        name: 'mmc3.xlsx', dur: 3.4, what: L('세포 유형별 표지 유전자', 'cell-type markers'),
+        cols: ['cell_type', 'gene', 'rank'], share: [0.4, 0.34, 0.26],
+        cells: [['type 1', 'gene G', '1'], ['type 1', 'gene H', '2'], ['type 2', 'gene K', '1'], ['type 2', 'gene M', '2'], ['type 3', 'gene P', '1'], ['type 3', 'gene Q', '2']],
+      },
+      { name: 'mmc4.docx', dur: 2.6, what: L('보충 방법', 'supplementary methods'), title: 'Supplementary Methods' },
+      { name: 'mmc5.pdf', dur: 2.6, what: L('보충 그림', 'supplementary figures'), title: 'Supplementary Figures' },
+    ]
+    const pad = narrow ? 14 : 13
+    const pitch = narrow ? 14.5 : 18
+    const front = [['title: ', L('논문 제목', 'title of the paper')], ['doi: ', L('논문의 고유 번호', 'its identifier')], ['evidence_note: ', L('이 논문의 노트', "the paper's note")], ['file_count: ', '5']]
+    const headY = narrow ? 112 : 142
+    let y = headY + (narrow ? 19 : 28)
+    let t = FIRST
+    files.forEach((f, k) => {
+      f.ext = f.name.split('.')[1]
+      f.at = t
+      f.rate = f.dur / 3.8
+      t += f.dur
+      // 폴더 안의 자리. 파일 아이콘의 가운데다.
+      f.home = narrow
+        ? [supp.x + (supp.w * ((k % 3) + 0.5)) / 3, supp.y + 37 + 80 * Math.floor(k / 3)]
+        : [supp.x + supp.w * (k % 2 ? 0.74 : 0.26), supp.y + 45 + 91 * Math.floor(k / 2)]
+      // 처음에 논문 곁에 놓인 자리
+      f.born = narrow ? [212 + 82 * (k % 2), 310 + 92 * Math.floor(k / 2)] : [500 + 100 * (k % 2), 142 + 92 * Math.floor(k / 2)]
+      f.y = y
+      y += f.cols ? (narrow ? 33 : 54) : narrow ? 18 : 30
+    })
+    P = { W, H, narrow, supp, papers, stage, agent, list, files, front, pad, pitch, headY, font: view.font }
+    P.page = narrow ? { born: [92, 398, 0.62], home: [50, 98, 0.215] } : { born: [336, 234, 0.92], home: [62, 414, 0.2] }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.5))
+
+  function text(pen, x, y, str, alpha, { size = 12, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function sheet(pen, x, y, w, h, r = 3, blur = 13) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 3
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+  function marker(pen, x, y, w, h, t, alpha) {
+    if (t <= 0 || alpha <= 0) return
+    pen.fillStyle = rgba(MARK, alpha)
+    pen.fillRect(x, y, w * t, h)
+  }
+  function wipe(pen, x, y, width, t, draw) {
+    if (t <= 0) return
+    pen.save()
+    if (t < 1) {
+      pen.beginPath()
+      pen.rect(x - 2, y - 15, (width + 6) * t, 22)
+      pen.clip()
+    }
+    draw()
+    pen.restore()
+  }
+  /** 파일 이름. 확장자만 청록이다. */
+  function fileName(pen, x, y, str, alpha, size, weight = 600, align = 'left') {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${MONO}`
+    const dot = str.lastIndexOf('.')
+    const stem = dot < 0 ? str : str.slice(0, dot)
+    if (align === 'center') x -= pen.measureText(str).width / 2
+    pen.textAlign = 'left'
+    pen.fillStyle = rgba(INK, alpha)
+    pen.fillText(stem, x, y)
+    pen.fillStyle = rgba(TEAL, alpha)
+    pen.fillText(str.slice(stem.length), x + pen.measureText(stem).width, y)
+  }
+
+  function folder(pen, { x, y, w, h }, label, alpha, on = 0) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    const tab = Math.min(62, w * 0.5)
+    pen.fillStyle = '#b7cccb'
+    pen.beginPath()
+    pen.roundRect(x, y - 8, tab, 24, [5, 5, 0, 0])
+    pen.fill()
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, [0, 6, 6, 6])
+    pen.fill()
+    pen.fillStyle = '#d3e0df'
+    pen.beginPath()
+    pen.roundRect(x, y + 5, w, h - 5, 6)
+    pen.fill()
+    if (on > 0) {
+      pen.strokeStyle = rgba(MARK, on)
+      pen.lineWidth = 3
+      pen.stroke()
+    }
+    pen.restore()
+    text(pen, x + 1, y - 15, label, alpha, { size: 11.5, weight: 600, font: MONO })
+  }
+
+  /** 닫힌 파일. 접힌 모서리와 형식 띠만 보인다. */
+  function icon(pen, f, x, y, s, alpha) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.scale(s, s)
+    const l = -IW / 2
+    const t = -IH / 2
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.moveTo(l, t)
+    pen.lineTo(l + IW - 11, t)
+    pen.lineTo(l + IW, t + 11)
+    pen.lineTo(l + IW, t + IH)
+    pen.lineTo(l, t + IH)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.22)'
+    pen.lineWidth = 0.8
+    pen.stroke()
+    pen.fillStyle = '#dbe4e4'
+    pen.beginPath()
+    pen.moveTo(l + IW - 11, t)
+    pen.lineTo(l + IW - 11, t + 11)
+    pen.lineTo(l + IW, t + 11)
+    pen.closePath()
+    pen.fill()
+    pen.fillStyle = rgba(KIND[f.ext], 1)
+    pen.fillRect(l, t + 24, IW, 16)
+    text(pen, 0, t + 36, f.ext.toUpperCase(), 1, { size: 11, weight: 600, align: 'center', color: [255, 255, 255] })
+    pen.restore()
+  }
+
+  /** 논문 PDF의 첫 쪽. 가운데가 (x, y)다. */
+  function paper(pen, x, y, s, alpha) {
+    if (alpha <= 0) return
+    const w = 200
+    const h = 272
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.translate(x - (w * s) / 2, y - (h * s) / 2)
+    pen.scale(s, s)
+    sheet(pen, 0, 0, w, h, 2, 13)
+    pen.textAlign = 'left'
+    pen.fillStyle = rgba(INK, 1)
+    pen.font = `700 16px ${SERIF}`
+    pen.fillText('Title of the paper', 15, 33)
+    const bar = (bx, by, bw, a = 0.38) => {
+      pen.fillStyle = rgba(INK, a)
+      pen.fillRect(bx, by, bw, 2.6)
+    }
+    bar(15, 43, 110)
+    for (let i = 0; i < 3; i++) bar(15, 57 + 6.5 * i, i === 2 ? 104 : 170)
+    for (let i = 0; i < 26; i++) bar(15, 88 + 6.5 * i, i % 9 === 8 ? 45 : 80)
+    pen.fillStyle = '#eef2f2'
+    pen.fillRect(105, 88, 80, 50)
+    pen.fillStyle = rgba(TEAL, 0.75)
+    ;[16, 25, 20, 34].forEach((v, i) => pen.fillRect(113 + 17 * i, 132 - v, 11, v))
+    for (let i = 0; i < 17; i++) bar(105, 146.5 + 6.5 * i, i % 8 === 7 ? 45 : 80)
+    pen.restore()
+  }
+
+  /* ---- 열린 파일 ---- */
+
+  /** 표나 문서의 속. 왼쪽 위가 (0, 0)이고 크기는 stage와 같다. read는 노란 칠의 정도 */
+  function grid() {
+    const { stage, narrow } = P
+    return { bar: 22, letters: 15, head: 20, row: narrow ? 17.6 : 20, num: 20, w: stage.w - 20 }
+  }
+  function cellX(f, i) {
+    const g = grid()
+    return g.num + g.w * f.share.slice(0, i).reduce((a, b) => a + b, 0)
+  }
+  function opened(pen, f, alpha, read, column) {
+    const { stage } = P
+    const { w, h } = stage
+    pen.save()
+    pen.globalAlpha *= alpha
+    sheet(pen, 0, 0, w, h, 4, 18)
+    pen.beginPath()
+    pen.roundRect(0, 0, w, h, 4)
+    pen.clip()
+    pen.fillStyle = rgba(KIND[f.ext], 1)
+    pen.fillRect(0, 0, w, 22)
+    text(pen, 9, 15.5, f.name, 1, { size: 12, weight: 600, font: MONO, color: [255, 255, 255] })
+    if (f.cols) {
+      const g = grid()
+      const top = g.bar + g.letters
+      pen.fillStyle = '#edf2f2'
+      pen.fillRect(0, g.bar, w, g.letters)
+      pen.fillRect(0, g.bar, g.num, h)
+      const rows = Math.ceil((h - top - g.head) / g.row)
+      if (column > 0) {
+        pen.fillStyle = rgba(MARK, 0.5 * column)
+        pen.fillRect(g.num, top + g.head, g.w * f.share[0], h)
+        pen.fillRect(g.num + g.w * f.share[0], top + g.head, g.w * f.share[1], h)
+      }
+      marker(pen, g.num, top, g.w, g.head, read[0], 0.85 * read[1])
+      f.cols.forEach((name, i) => {
+        const x = cellX(f, i)
+        text(pen, x + (g.w * f.share[i]) / 2, g.bar + 11.5, 'ABCD'[i], 0.5, { size: 11, align: 'center' })
+        text(pen, x + 5, top + 14, name, 1, { size: 11.5, weight: 600 })
+        f.cells.slice(0, rows).forEach((cells, r) => text(pen, x + 5, top + g.head + g.row * r + g.row / 2 + 4, cells[i], 0.78, { size: 11.5 }))
+      })
+      pen.fillStyle = 'rgba(38,56,58,0.14)'
+      for (let i = 0; i < f.cols.length; i++) pen.fillRect(cellX(f, i), g.bar, 0.8, h)
+      pen.fillRect(0, top, w, 0.8)
+      for (let r = 0; r <= rows; r++) {
+        const y = top + (r ? g.head + g.row * (r - 1) : 0)
+        pen.fillStyle = 'rgba(38,56,58,0.14)'
+        pen.fillRect(0, y, w, 0.8)
+        text(pen, g.num / 2, y + (r ? g.row / 2 + 4 : 14), String(r + 1), 0.5, { size: 11, align: 'center' })
+      }
+    } else {
+      pen.font = `700 14px ${SERIF}`
+      marker(pen, 13, 34, pen.measureText(f.title).width + 8, 20, read[0], 0.85 * read[1])
+      text(pen, 17, 48.5, f.title, 1, { size: 14, weight: 700, font: SERIF })
+      pen.fillStyle = rgba(INK, 0.32)
+      if (f.ext === 'docx') for (let i = 0; i < 20; i++) pen.fillRect(17, 66 + 8 * i, (w - 34) * (i % 5 === 4 ? 0.55 : 0.94 + 0.03 * (i % 3)), 3)
+      else
+        for (const x of [17, w / 2 + 6]) {
+          const fw = w / 2 - 23
+          pen.fillStyle = '#eef2f2'
+          pen.fillRect(x, 66, fw, 62)
+          pen.fillStyle = rgba(TEAL, 0.7)
+          ;(x < 20 ? [18, 30, 24, 42] : [40, 32, 21, 14]).forEach((v, i) => pen.fillRect(x + 10 + 19 * i, 122 - v, 12, v))
+          pen.fillStyle = rgba(INK, 0.32)
+          for (let i = 0; i < 6; i++) pen.fillRect(x, 136 + 8 * i, fw * (i % 3 === 2 ? 0.5 : 1), 3)
+        }
+    }
+    pen.restore()
+  }
+
+  /** 아이콘이 가운데로 나와 펼쳐진다. go는 0(닫힘)에서 1(열림) */
+  function unfold(pen, f, go, read, column = 0) {
+    if (go <= 0) return
+    const { stage } = P
+    const [hx, hy] = f.home
+    const x = mix(hx, stage.x + stage.w / 2, go)
+    const y = mix(hy, stage.y + stage.h / 2, go)
+    const sx = mix(IW / stage.w, 1, go)
+    const sy = mix(IH / stage.h, 1, go)
+    const turn = phase(go, 0.1, 0.5)
+    pen.save()
+    pen.translate(x, y)
+    if (turn > 0) {
+      pen.save()
+      pen.scale(sx, sy)
+      pen.translate(-stage.w / 2, -stage.h / 2)
+      opened(pen, f, clamp(2.5 * turn), read, column)
+      pen.restore()
+    }
+    if (turn < 1) {
+      pen.scale((sx * stage.w) / IW, (sy * stage.h) / IH)
+      icon(pen, f, 0, 0, 1, 1 - turn)
+    }
+    pen.restore()
+  }
+
+  /* ---- 목록 문서 ---- */
+
+  const NAME_SIZE = 12
+  function descX(pen, f) {
+    pen.font = `600 ${NAME_SIZE}px ${MONO}`
+    return P.list.x + P.pad + pen.measureText(f.name).width + 9
+  }
+  /** 열 이름이 목록 문서에서 놓이는 가로 자리 */
+  function colX(pen, f, i) {
+    pen.font = `400 11.5px ${MONO}`
+    return P.list.x + P.pad + 8 + pen.measureText(f.cols.slice(0, i).map((c) => `${c}, `).join('')).width
+  }
+  const colY = (f) => P.list.y + f.y + (P.narrow ? 14.5 : 17)
+
+  function manifest(pen, time, view) {
+    const { list, pad, front, pitch, headY, files, narrow } = P
+    const come = phase(time, BLANK, BLANK + 0.5)
+    if (come <= 0) return
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(0, 12 * (1 - come))
+    sheet(pen, list.x, list.y, list.w, list.h)
+    const x = list.x + pad
+    const top = list.y + (narrow ? 17 : 24)
+    const typed = clamp((time - BLANK - 0.5) / 0.3)
+    text(pen, x, top, '---', 0.5 * typed, { size: 12, font: MONO })
+    front.forEach(([key, value], i) => {
+      const go = clamp((time - BLANK - 0.6 - 0.2 * i) / 0.35)
+      const y = top + pitch * (i + 1)
+      pen.font = `400 11.5px ${MONO}`
+      const w = pen.measureText(key).width
+      wipe(pen, x, y, w + pen.measureText(value).width, go, () => {
+        text(pen, x, y, key, 1, { size: 11.5, font: MONO, color: TEAL })
+        text(pen, x + w, y, value, 0.95, { size: 11.5, font: MONO })
+      })
+    })
+    text(pen, x, top + pitch * (front.length + 1), '---', 0.5 * typed, { size: 12, font: MONO })
+    const head = clamp((time - BLANK - 1.4) / 0.3)
+    text(pen, x, list.y + headY, '##', 0.6 * head, { size: 14, weight: 600, color: TEAL })
+    text(pen, x + 24, list.y + headY, view.L('보충 파일', 'Supplementary files'), head, { size: 14, weight: 600 })
+
+    // 질문이 오면 위에서 아래로 훑는다.
+    const scan = clamp((time - ASK - 0.9) / (FOUND - ASK - 0.9))
+    if (scan > 0 && scan < 1) {
+      const at = mix(list.y + 6, list.y + files[PICK].y + 8, scan)
+      const y0 = Math.max(list.y + 1, at - 40)
+      const band = pen.createLinearGradient(0, at - 40, 0, at)
+      band.addColorStop(0, rgba(MARK, 0))
+      band.addColorStop(1, rgba(MARK, 0.7))
+      pen.globalCompositeOperation = 'multiply'
+      pen.fillStyle = band
+      pen.fillRect(list.x + 1, y0, list.w - 2, at - y0)
+      pen.globalCompositeOperation = 'source-over'
+    }
+
+    files.forEach((f, k) => {
+      const t = (time - f.at) / f.rate
+      const y = list.y + f.y
+      const hit = k === PICK ? phase(time, FOUND - 0.1, FOUND + 0.25) : 0
+      if (hit > 0) marker(pen, list.x + 5, y - 14, list.w - 10, colY(f) - y + 20, hit, 0.85)
+      const name = clamp((t - 0.3) / 0.35)
+      wipe(pen, x, y, 70, name, () => fileName(pen, x, y, f.name, 1, NAME_SIZE))
+      const go = clamp((t - (f.cols ? 2.35 : 1.7)) / 0.4)
+      if (go > 0) {
+        const dx = descX(pen, f)
+        pen.font = `600 12.5px ${P.font}`
+        const w = pen.measureText(f.what).width
+        marker(pen, dx - 3, y - 12, w + 6, 16, go, 0.75 * (1 - phase(t, 3.3, 4)))
+        wipe(pen, dx, y, w, go, () => text(pen, dx, y, f.what, 1, { size: 12.5, weight: 600 }))
+      }
+      if (f.cols) {
+        const commas = phase(t, 2.1, 2.4)
+        f.cols.forEach((c, i) => {
+          if (carry(t, i) < 1) return
+          const cx = colX(pen, f, i)
+          text(pen, cx, colY(f), c, 0.85, { size: 11.5, font: MONO })
+          if (i < f.cols.length - 1) text(pen, cx + pen.measureText(c).width, colY(f), ',', 0.85 * commas, { size: 11.5, font: MONO })
+        })
+      }
+    })
+    pen.restore()
+    fileName(pen, list.x + 1, list.y - 15, 'manifest/paper.md', come, 11.5)
+  }
+
+  /** 열 이름이 표에서 목록 문서로 건너간 정도 */
+  const carry = (t, i) => clamp((t - 1.35 - 0.12 * i) / 0.65)
+  function carried(pen, f, time) {
+    const t = (time - f.at) / f.rate
+    if (!f.cols || t < 1.3 || t > 2.6) return
+    const g = grid()
+    f.cols.forEach((c, i) => {
+      const go = carry(t, i)
+      if (go <= 0 || go >= 1) return
+      const e = phase(go, 0, 1)
+      const x = mix(P.stage.x + cellX(f, i) + 5, colX(pen, f, i), e)
+      const y = mix(P.stage.y + g.bar + g.letters + 14, colY(f), e) - 18 * Math.sin(Math.PI * e)
+      pen.font = `600 11.5px ${MONO}`
+      marker(pen, x - 3, y - 11, pen.measureText(c).width + 6, 15, 1, 0.9)
+      text(pen, x, y, c, 1, { size: 11.5, weight: 600, font: MONO })
+    })
+  }
+
+  /* ---- 에이전트 ---- */
+
+  function robot(pen, time, busy, view) {
+    const [x, y] = P.agent
+    const come = phase(time, SORT[1] - 0.2, SORT[1] + 0.5)
+    if (come <= 0) return
+    const dot = (cx, cy, r, color) => {
+      pen.fillStyle = rgba(color, 1)
+      pen.beginPath()
+      pen.arc(cx, cy, r, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(x, y + 1.5 * Math.sin(1.7 * time))
+    pen.scale(0.7 + 0.3 * come, 0.7 + 0.3 * come)
+    if (busy > 0) {
+      pen.fillStyle = rgba(MARK, 0.42 * busy)
+      pen.beginPath()
+      pen.arc(0, 0, 39 + 2 * Math.sin(5 * time), 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.moveTo(0, -20)
+    pen.lineTo(0, -27)
+    pen.stroke()
+    dot(0, -29, 3, TEAL)
+    pen.fillStyle = rgba(TEAL, 1)
+    pen.beginPath()
+    pen.roundRect(-25, -20, 50, 38, 10)
+    pen.fill()
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(-19, -13, 38, 22, 7)
+    pen.fill()
+    const blink = Math.sin(time * 1.9) > 0.985 ? 0.15 : 1
+    pen.fillStyle = rgba(INK, 1)
+    for (const ex of [-8, 8]) {
+      pen.beginPath()
+      pen.ellipse(ex, -2, 2.7, 3.6 * blink, 0, 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.restore()
+    text(pen, x, y + 35, view.L('AI 에이전트', 'AI agent'), 0.92 * come, { size: 12, weight: 600, align: 'center' })
+  }
+
+  function bubble(pen, str, alpha, font = P.font) {
+    if (alpha <= 0) return
+    const [x, y] = P.agent
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.font = `600 12.5px ${font}`
+    const w = pen.measureText(str).width + 24
+    const left = Math.min(x - w / 2, P.W - w - 8)
+    const top = y - (P.narrow ? 66 : 74) + 6 * (1 - alpha)
+    pen.fillStyle = rgba(INK, 1)
+    pen.beginPath()
+    pen.roundRect(left, top, w, 27, 13.5)
+    pen.fill()
+    text(pen, left + 12, top + 18, str, 1, { size: 12.5, weight: 600, color: [255, 255, 255], font })
+    pen.restore()
+  }
+
+  /* ---- 장면 ---- */
+
+  function paint(pen, time, view) {
+    const { W, H, files, supp, papers, page } = P
+    const { L } = view
+    pen.globalAlpha = 1
+    pen.globalCompositeOperation = 'source-over'
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    const shelf = phase(time, SORT[0] - 0.7, SORT[0])
+    folder(pen, papers, 'papers/', shelf)
+    folder(pen, supp, 'papers-supplementary/paper/', shelf)
+
+    // 논문 한 쪽
+    const come = phase(time, 0, 0.7)
+    const go = phase(time, SORT[0], SORT[0] + 1)
+    const [px, py, ps] = page.born.map((v, i) => mix(v, page.home[i], go))
+    paper(pen, px, py + 18 * (1 - come), ps, come)
+    if (P.narrow) fileName(pen, mix(px, page.home[0], go), py + 136 * ps + 15, 'paper.pdf', come, 11, 600, 'center')
+    else fileName(pen, mix(px - 32, papers.x + 90, go), mix(py + 136 * ps + 18, page.home[1] + 5, go), 'paper.pdf', come, 11.5)
+
+    // 보충 파일. 열린 동안 폴더에는 흐린 자리만 남고, 나중에 고른 파일만 노란 바탕으로 남는다.
+    const last = phase(time, FOUND + 0.4, FOUND + 1)
+    files.forEach((f, k) => {
+      const show = phase(time, 0.6 + 0.12 * k, 1.1 + 0.12 * k)
+      const move = phase(time, SORT[0] + 0.3 + 0.12 * k, SORT[0] + 1.2 + 0.12 * k)
+      const x = mix(f.born[0], f.home[0], move)
+      const y = mix(f.born[1], f.home[1], move) - 14 * Math.sin(Math.PI * move) + 14 * (1 - show)
+      const out = open(f, time)
+      const quiet = 1 - (k === PICK ? 0 : 0.6 * last)
+      const chosen = k === PICK ? phase(time, AGAIN - 0.3, AGAIN) : 0
+      if (chosen > 0) {
+        pen.fillStyle = rgba(MARK, 0.85 * chosen)
+        pen.beginPath()
+        pen.roundRect(x - IW / 2 - 5, y - IH / 2 - 5, IW + 10, IH + 10, 5)
+        pen.fill()
+      }
+      icon(pen, f, x, y, 1, show * quiet * (1 - 0.72 * phase(out, 0, 0.3) * (1 - chosen)))
+      // 이름을 하나씩 훑는다.
+      const step = (NAMES[1] - NAMES[0]) / files.length
+      const seen = lit(time, NAMES[0] + step * k, NAMES[0] + step * k + 0.35)
+      const glow = Math.max(seen, chosen)
+      if (glow > 0) marker(pen, x - 34, y + IH / 2 + 4, 68, 15, 1, 0.85 * glow)
+      fileName(pen, x, y + IH / 2 + 15, f.name, show * quiet, 11, 600, 'center')
+    })
+
+    manifest(pen, time, view)
+
+    // 목록 문서에서 찾은 이름이 폴더의 파일로 간다.
+    const pick = files[PICK]
+    const fly = clamp((time - FOUND - 0.4) / 0.8)
+    if (fly > 0 && fly < 1) {
+      const e = phase(fly, 0, 1)
+      const x = mix(P.list.x + P.pad, pick.home[0] - 30, e)
+      const y = mix(P.list.y + pick.y, pick.home[1] + IH / 2 + 15, e) - 26 * Math.sin(Math.PI * e)
+      marker(pen, x - 4, y - 12, 74, 16, 1, 0.95)
+      fileName(pen, x, y, pick.name, 1, mix(NAME_SIZE, 11, e))
+    }
+
+    for (const f of files) {
+      const t = (time - f.at) / f.rate
+      const again = f === pick && time > AGAIN
+      unfold(pen, f, open(f, time), again ? [1, 0] : [phase(t, 0.75, 1.25), 1 - phase(t, 2.2, 2.7)], again ? phase(time, AGAIN + 0.9, AGAIN + 1.4) : 0)
+      carried(pen, f, time)
+    }
+
+    const working = lit(time, FIRST, ASK - 1.2)
+    robot(pen, time, Math.max(lit(time, NAMES[0], NAMES[1]), working, lit(time, ASK + 0.7, AGAIN + 0.6)), view)
+    bubble(pen, L('이름만으로는 모른다', 'The names say nothing'), lit(time, NAMES[0] + 0.8, BLANK + 0.6))
+    bubble(pen, L('차등 발현 결과는 어디에?', 'Where are the DE results?'), lit(time, ASK, FOUND + 0.6))
+    bubble(pen, pick.name, phase(time, AGAIN + 0.3, AGAIN + 0.7), MONO)
+  }
+
+  /** 파일이 열린 정도 */
+  function open(f, time) {
+    const t = (time - f.at) / f.rate
+    const first = phase(t, 0, 0.75) * (1 - phase(t, 3.05, 3.75))
+    return f === P.files[PICK] && time > AGAIN ? phase(time, AGAIN, AGAIN + 0.9) : first
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 674] : [722, 470]),
+    setup,
+    paint,
+    caption(time, { L }) {
+      if (time < SORT[1] + 0.3) return L('논문에는 본문 PDF 말고도 보충 파일이 딸려 온다. PDF는 papers/에, 보충 파일은 그 논문의 보충 자료 폴더에 둔다.', 'A paper comes with supplementary files. The PDF goes to papers/, the rest to a folder of their own.')
+      if (time < BLANK) return L('출판사가 붙인 이름은 내용을 알려 주지 않는다. 어느 것이 유전자 목록이고 어느 것이 코호트 표인지 알 수 없다.', 'Publisher names say nothing about content. Which is the gene list, and which the cohort table?')
+      if (time < FIRST) return L('그래서 논문마다 목록 문서(manifest)를 하나씩 둔다.', 'So each paper gets an inventory document, a manifest.')
+      if (time < P.files[1].at) return L('에이전트가 파일을 열어 열 이름을 옮겨 적는다. 시료, 나이, 성별, 진단이 열로 있으면 코호트 표다.', 'The agent opens a file and copies its column names. Sample, age, sex and diagnosis make it a cohort table.')
+      if (time < P.files[2].at) return L('유전자, 로그 배수 변화, 조정된 유의확률이 있으면 차등 발현 결과다.', 'Gene, log fold change and adjusted p-value make it a set of differential expression (DE) results.')
+      if (time < ASK - 0.2) return L('나머지 파일도 열어 무엇이 들었는지 적는다. 파일 이름은 바꾸지 않는다.', 'The other files are opened and described too. Their names are left unchanged.')
+      if (time < AGAIN) return L('반년 뒤 차등 발현 결과가 필요해지면 에이전트는 목록 문서부터 읽는다.', 'Half a year later the DE results are needed. The agent reads the manifest first.')
+      return L('파일을 전부 다시 열지 않고 필요한 표 하나만 열어 분석에 쓴다.', 'It opens the one table it needs for the analysis, not every file again.')
+    },
+    alt: ({ L }) =>
+      L(
+        '논문 PDF는 papers 폴더로, 보충 파일 다섯 개는 그 논문의 보충 자료 폴더로 들어간다. AI 에이전트가 이름만으로 내용을 알 수 없는 파일을 하나씩 열어 열 이름과 내용을 목록 문서에 적는다. 나중에 차등 발현 결과가 필요하면 목록 문서에서 mmc2.xlsx를 찾아 그 파일만 연다.',
+        'The paper PDF goes to the papers folder and five supplementary files go to that paper’s own folder. An AI agent opens the opaquely named files one by one and writes their columns and content into a manifest. Later, when the DE results are needed, it finds mmc2.xlsx in the manifest and opens only that file.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
