@@ -27,7 +27,7 @@
 * [17장. 데이터 분석을 위한 폴더 구성](part2/chapter17.md)
 * [18장. 공동 연구 미팅을 준비하는 법](part2/chapter18.md)
 * [19장. 논문 원고 폴더 구성하기](part2/chapter19.md)
-* [20장. 새로운 주제 온보딩 하기](part2/chapter20.md)
+* [20장. 새로운 주제 온보딩하기](part2/chapter20.md)
 * [21장. 에이전트가 대신해 주지 않는 것, 당신의 과학](part2/chapter21.md)
 
 ## 파트 3. 연구책임자의 LLM-Wiki
