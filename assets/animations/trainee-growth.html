@@ -1,0 +1,1231 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>합류에서 독립 연구자까지의 성장과 산출물 전수</title>
+</head>
+<body>
+<noscript><img src="trainee-growth.png" alt="합류, 주도 분석, 독립과 전수의 세 단계를 거쳐 산출물이 쌓이고 후배가 인수인계 폴더로 마지막 분석을 재현하는 과정" style="width:100%"></noscript>
+<script src="player.js?v=2"></script>
+<script>
+/*
+ * 23장. 합류에서 독립 연구자로.
+ *
+ * 합류(마이클), 주도 분석(스테판), 독립과 전수(오타니)의 세 단계를 실제 연구 산출물의 변화로
+ * 보여 준다. 리뷰 논문에서 한 장짜리 field map을 만들고 작은 데이터와 코드로 method.md를
+ * 검증한다. 그 위에서 연구 설계를 쓰고 실제 결과와 실패 원인을 함께 남겨 공동연구 자리의 확인
+ * 지점에서 근거와 선택지를 판단한다. 독립 단계에서는 그림과 주장을 제안하고 자체 규칙(AGENTS.md)과
+ * wiki/를 갖춘 중첩 작업 공간으로 키운 뒤, 다섯 항목을 담은 인수인계 폴더를 넘겨 후배가 마지막
+ * 분석을 그대로 재현한다. 노란색은 지금 읽거나 쓰거나 확인하는 부분만 가리킨다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const WHITE = [255, 255, 255]
+  const CORAL = [214, 106, 84]
+  const BLUE = [92, 126, 178]
+  const GREEN = [58, 142, 128]
+  const PURPLE = [150, 112, 168]
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', monospace"
+  const SERIF = "Georgia, 'Times New Roman', serif"
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.5))
+
+  // 시각(초)
+  const T_S1A = 0.0   // 리뷰 -> Field map
+  const T_S1B = 4.2   // 작은 데이터 + 코드 -> method.md
+  const T_S2A = 8.6   // 연구 설계
+  const T_S2B = 12.4  // 실제 결과 + 실패 원인
+  const T_S2C = 16.6  // 공동연구 미팅 & 확인 지점
+  const T_S3A = 20.8  // 그림과 주장 + 중첩 project/ 작업 공간
+  const T_S3B = 24.4  // 인수인계 폴더 묶기
+  const T_S3C = 27.6  // 후배에게 전달 & 재현 실행
+  const END = 31.0
+
+  // 비교 막대의 상대 높이 (축에 지어낸 수치를 적지 않는다)
+  const BARS = [0.46, 0.84, 0.68]
+
+  let P
+  let S
+
+  function words({ L }) {
+    return {
+      stages: [
+        { num: '1', title: L('합류', 'Onboarding'), person: L('마이클', 'Michael'), hue: BLUE },
+        { num: '2', title: L('주도 분석', 'Led analysis'), person: L('스테판', 'Stefan'), hue: CORAL },
+        { num: '3', title: L('독립과 전수', 'Independence'), person: L('오타니', 'Ohtani'), hue: GREEN },
+      ],
+      review: 'Review',
+      fieldMap: 'Field map',
+      cells: [
+        L('질문', 'Core Q'),
+        L('설명', 'Views'),
+        L('방법', 'Method'),
+        L('빈틈', 'Gaps'),
+      ],
+      dataFile: 'data.csv',
+      codeFile: 'run.py',
+      methodFile: 'method.md',
+      verified: L('재현 ✓', 'Verified ✓'),
+      verifiedShort: L('재현 ✓', 'OK ✓'),
+      methodRows: [L('입력', 'Input'), L('절차', 'Steps'), L('검증', 'Check')],
+      designTitle: L('연구 설계', 'Research design'),
+      designShort: L('연구 설계', 'Design'),
+      designRows: [L('질문', 'Question'), L('가설', 'Hypothesis'), L('비교', 'Controls')],
+      designRowsShort: [L('질문', 'Q'), L('가설', 'Hyp.'), L('비교', 'Ctrl')],
+      resultsTitle: L('실제 결과', 'Results'),
+      resultsShort: L('결과', 'Results'),
+      ctrlLabel: L('대조', 'Ctrl'),
+      failTitle: L('실패 원인', 'Failure log'),
+      failShort: L('실패 원인', 'Failure'),
+      run1: L('실행 1', 'Run 1'),
+      causeLogged: L('원인 기록', 'Root cause'),
+      causeShort: L('원인 기록', 'Cause'),
+      meetingTitle: L('공동연구 미팅', 'Lab meeting'),
+      evidence: L('근거', 'Evidence'),
+      resTag: L('결과', 'Results'),
+      failTag: L('실패', 'Failure'),
+      optA: L('선택지 A', 'Option A'),
+      optB: L('선택지 B', 'Option B'),
+      optAShort: L('선택지 A', 'Opt A'),
+      optBShort: L('선택지 B', 'Opt B'),
+      checkpoint: L('확인 지점: 판단 공유', 'Checkpoint: decide'),
+      checkpointShort: L('확인 지점', 'Checkpoint'),
+      figClaimTitle: L('그림과 주장', 'Figure & claim'),
+      figLabel: 'Fig. 1',
+      claimHead: L('주장', 'Claim'),
+      localRules: L('하위 규칙 우선', 'Local rules first'),
+      localRulesShort: L('하위 규칙 우선', 'Local first'),
+      rulesTag: L('규칙', 'Rules'),
+      handoffHead: L('인수인계', 'Handoff'),
+      handoffItems: [
+        L('목적', 'Purpose'),
+        L('정본 위치', 'SSOT path'),
+        L('실행 방법', 'Run steps'),
+        L('결과', 'Results'),
+        L('열린 문제', 'Open issues'),
+      ],
+      newcomer: L('후배', 'Newcomer'),
+      reproMatch: L('재현 확인 ✓', 'Match ✓'),
+      reproShort: L('재현 ✓', 'Match ✓'),
+      packetSlip: 'handoff/',
+    }
+  }
+
+  function setup(view) {
+    const { narrow } = view
+    S = words(view)
+    if (narrow) {
+      P = {
+        narrow: true,
+        W: 350,
+        H: 716,
+        zones: [
+          { x: 8, y: 8, w: 334, h: 206 },
+          { x: 8, y: 224, w: 334, h: 220 },
+          { x: 8, y: 454, w: 334, h: 254 },
+        ],
+        reviews: [
+          { x: 16, y: 66, w: 42, h: 56, tilt: -0.06 },
+          { x: 22, y: 76, w: 42, h: 56, tilt: 0.04 },
+        ],
+        reviewLabel: [39, 58],
+        fmap: { x: 68, y: 44, w: 112, h: 160 },
+        data: { x: 188, y: 56, w: 68, h: 54 },
+        code: { x: 262, y: 56, w: 72, h: 54 },
+        method: { x: 188, y: 122, w: 146, h: 82 },
+
+        design: { x: 16, y: 260, w: 104, h: 90 },
+        results: { x: 126, y: 260, w: 100, h: 90 },
+        fail: { x: 232, y: 260, w: 102, h: 90 },
+        meeting: { x: 16, y: 360, w: 318, h: 76 },
+
+        figClaim: { x: 16, y: 490, w: 152, h: 92 },
+        proj: { x: 176, y: 498, w: 158, h: 84, tabW: 68 },
+        handoff: { x: 16, y: 604, w: 186, h: 94, tabW: 74 },
+        newcomer: { x: 218, y: 596, w: 116, h: 102 },
+      }
+    } else {
+      P = {
+        narrow: false,
+        W: 722,
+        H: 512,
+        zones: [
+          { x: 10, y: 10, w: 212, h: 492 },
+          { x: 232, y: 10, w: 224, h: 492 },
+          { x: 466, y: 10, w: 246, h: 492 },
+        ],
+        reviews: [
+          { x: 18, y: 86, w: 54, h: 74, tilt: -0.06 },
+          { x: 25, y: 98, w: 54, h: 74, tilt: 0.04 },
+        ],
+        reviewLabel: [48, 76],
+        fmap: { x: 86, y: 56, w: 128, h: 162 },
+        data: { x: 18, y: 260, w: 90, h: 84 },
+        code: { x: 116, y: 260, w: 98, h: 84 },
+        method: { x: 18, y: 368, w: 196, h: 122 },
+
+        design: { x: 240, y: 56, w: 208, h: 118 },
+        results: { x: 240, y: 196, w: 102, h: 136 },
+        fail: { x: 350, y: 196, w: 98, h: 136 },
+        meeting: { x: 240, y: 358, w: 208, h: 132 },
+
+        figClaim: { x: 474, y: 56, w: 230, h: 118 },
+        proj: { x: 474, y: 198, w: 230, h: 122, tabW: 82 },
+        handoff: { x: 474, y: 348, w: 110, h: 142, tabW: 78 },
+        newcomer: { x: 602, y: 348, w: 102, h: 142 },
+      }
+    }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha, { size = 11.5, weight = 400, align = 'left', color = INK, font = P.font, max } = {}) {
+    if (alpha <= 0) return 0
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y, max)
+    return pen.measureText(str).width
+  }
+
+  function box(pen, x, y, w, h, r, fill, stroke, lw = 0.8) {
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    if (fill) {
+      pen.fillStyle = fill
+      pen.fill()
+    }
+    if (stroke) {
+      pen.strokeStyle = stroke
+      pen.lineWidth = lw
+      pen.stroke()
+    }
+  }
+
+  function paper(pen, x, y, w, h, r = 3, blur = 10) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.19)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    box(pen, x, y, w, h, r, '#fff')
+    pen.restore()
+    box(pen, x, y, w, h, r, null, 'rgba(38,56,58,0.18)', 0.75)
+  }
+
+  function folder(pen, x, y, w, h, tabW, tabH, label, fill, border, alpha, mono = true) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    // 폴더 탭
+    pen.fillStyle = fill
+    pen.strokeStyle = border
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.roundRect(x, y - tabH + 2, tabW, tabH + 2, [5, 5, 0, 0])
+    pen.fill()
+    pen.stroke()
+    // 본체
+    pen.shadowColor = 'rgba(28,52,56,0.12)'
+    pen.shadowBlur = 9
+    pen.shadowOffsetY = 2
+    pen.fillStyle = fill
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, [0, 6, 6, 6])
+    pen.fill()
+    pen.shadowColor = 'transparent'
+    pen.strokeStyle = border
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, [0, 6, 6, 6])
+    pen.stroke()
+    // 탭과 본체 경계 덮기
+    pen.fillStyle = fill
+    pen.fillRect(x + 1, y - 1, tabW - 2, 3)
+    text(pen, x + 8, y - 3, label, 1, {
+      size: 11,
+      weight: 600,
+      font: mono ? MONO : P.font,
+      color: TEAL,
+    })
+    pen.restore()
+  }
+
+  function glow(pen, x, y, w, h, alpha, r = 3) {
+    if (alpha <= 0) return
+    box(pen, x, y, w, h, r, rgba(MARK, alpha))
+  }
+
+  function bars(pen, x, y, widths, gap, alpha = 0.3, h = 2.5, color = INK) {
+    if (alpha <= 0) return
+    pen.fillStyle = rgba(color, alpha)
+    widths.forEach((w, i) => {
+      if (w > 0) pen.fillRect(x, y + gap * i, w, h)
+    })
+  }
+
+  function pill(pen, x, y, str, alpha, { bg, fg = WHITE, size = 11, align = 'left', padX = 7, h = 19, font = P.font } = {}) {
+    if (alpha <= 0) return 0
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = `600 ${size}px ${font}`
+    const tw = pen.measureText(str).width
+    const w = tw + padX * 2
+    const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x
+    box(pen, left, y - h * 0.72, w, h, h / 2, bg)
+    text(pen, left + padX, y, str, 1, { size, weight: 600, color: fg, font })
+    pen.restore()
+    return w
+  }
+
+  function way(a, c, b, t) {
+    return [0, 1].map((i) => (1 - t) ** 2 * a[i] + 2 * t * (1 - t) * c[i] + t * t * b[i])
+  }
+
+  function curve(pen, a, c, b, grown, color, width = 1.3, dash = []) {
+    if (grown <= 0) return
+    pen.save()
+    pen.strokeStyle = color
+    pen.lineWidth = width
+    pen.setLineDash(dash)
+    pen.beginPath()
+    for (let i = 0; i <= 24; i++) pen[i ? 'lineTo' : 'moveTo'](...way(a, c, b, (grown * i) / 24))
+    pen.stroke()
+    pen.setLineDash([])
+    pen.restore()
+  }
+
+  function tip(pen, a, c, b, alpha, color, size = 6) {
+    if (alpha <= 0) return
+    const [x, y] = b
+    const [px, py] = way(a, c, b, 0.9)
+    pen.save()
+    pen.translate(x, y)
+    pen.rotate(Math.atan2(y - py, x - px))
+    pen.fillStyle = rgba(color, alpha)
+    pen.beginPath()
+    pen.moveTo(size * 0.5, 0)
+    pen.lineTo(-size, -size * 0.68)
+    pen.lineTo(-size, size * 0.68)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  function flyBar(pen, a, c, b, t, color, w = 18, h = 2.8) {
+    if (t <= 0 || t >= 1) return
+    const e = phase(t, 0, 1)
+    const [x, y] = way(a, c, b, e)
+    const alpha = Math.min(1, 5 * t, 5 * (1 - t))
+    pen.fillStyle = rgba(color, 0.92 * alpha)
+    pen.beginPath()
+    pen.roundRect(x - w / 2, y - h / 2, w, h, 1.4)
+    pen.fill()
+  }
+
+  function slip(pen, a, c, b, t, str) {
+    if (t <= 0 || t >= 1) return
+    const e = phase(t, 0, 1)
+    const [x, y] = way(a, c, b, e)
+    const alpha = Math.min(1, 6 * t, 6 * (1 - t))
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.font = `600 11px ${MONO}`
+    const w = pen.measureText(str).width + 14
+    pen.shadowColor = 'rgba(28,52,56,0.28)'
+    pen.shadowBlur = 7
+    pen.shadowOffsetY = 2
+    box(pen, x - w / 2, y - 10, w, 20, 4, rgba([255, 218, 118], 1), rgba(DEEP, 0.7), 1)
+    pen.shadowColor = 'transparent'
+    text(pen, x, y + 3.8, str, 1, { size: 11, weight: 600, align: 'center', font: MONO })
+    pen.restore()
+  }
+
+  function miniChart(pen, x, y, w, h, grow, showLabels) {
+    const padL = 7
+    const padR = 5
+    const padT = 6
+    const padB = showLabels ? 17 : 6
+    const base = y + h - padB
+    const full = h - padT - padB
+    const left = x + padL
+    const right = x + w - padR
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(left, y + padT)
+    pen.lineTo(left, base)
+    pen.lineTo(right, base)
+    pen.stroke()
+    const colors = [[156, 168, 170], GREEN, BLUE]
+    const labels = [S.ctrlLabel, 'A', 'B']
+    const inner = right - left - 6
+    const step = inner / 3
+    const bw = Math.min(18, step * 0.58)
+    BARS.forEach((v, i) => {
+      const cx = left + 3 + step * (i + 0.5)
+      const bh = full * v * grow
+      pen.fillStyle = rgba(colors[i], 0.9)
+      pen.fillRect(cx - bw / 2, base - bh, bw, bh)
+      if (grow > 0.65) {
+        const ea = phase(grow, 0.65, 1)
+        const err = Math.max(3, full * (i === 1 ? 0.08 : 0.1))
+        pen.strokeStyle = rgba(INK, 0.65 * ea)
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.moveTo(cx, base - bh - err)
+        pen.lineTo(cx, base - bh + err)
+        pen.moveTo(cx - 3, base - bh - err)
+        pen.lineTo(cx + 3, base - bh - err)
+        pen.moveTo(cx - 3, base - bh + err)
+        pen.lineTo(cx + 3, base - bh + err)
+        pen.stroke()
+      }
+      if (showLabels) text(pen, cx, base + 12.5, labels[i], 0.88, { size: 11, weight: 600, align: 'center' })
+    })
+  }
+
+  /* ---- 단계 배경과 머리글 ---- */
+
+  function drawZone(pen, i, time) {
+    const start = [T_S1A, T_S2A, T_S3A][i]
+    const come = phase(time, start, start + 0.55)
+    if (come <= 0) return
+    const z = P.zones[i]
+    const st = S.stages[i]
+    const active = [
+      lit(time, T_S1A, T_S2A - 0.2),
+      lit(time, T_S2A, T_S3A - 0.2),
+      lit(time, T_S3A, END + 10),
+    ][i]
+    pen.save()
+    pen.globalAlpha = come
+    box(
+      pen,
+      z.x,
+      z.y,
+      z.w,
+      z.h,
+      10,
+      `rgba(255,255,255,${0.44 + 0.08 * active})`,
+      rgba(st.hue, 0.24 + 0.22 * active),
+      1.1
+    )
+    // 번호 원과 제목, 합성 사례 이름표
+    const cy = z.y + (P.narrow ? 18 : 19)
+    pen.fillStyle = rgba(st.hue, 1)
+    pen.beginPath()
+    pen.arc(z.x + 18, cy, 9.5, 0, Math.PI * 2)
+    pen.fill()
+    text(pen, z.x + 18, cy + 4, st.num, 1, { size: 11.5, weight: 700, align: 'center', color: WHITE })
+    text(pen, z.x + 33, cy + 4.5, st.title, 1, { size: 13, weight: 700 })
+    pill(pen, z.x + z.w - 8, cy + 4, st.person, 1, {
+      bg: rgba(st.hue, 0.14),
+      fg: st.hue.map((v) => Math.round(v * 0.72)),
+      align: 'right',
+      size: 11,
+      h: 18,
+      padX: 7,
+    })
+    pen.restore()
+  }
+
+  /* ---- Stage 1: 합류 (마이클) ---- */
+
+  function drawReview(pen, r, idx, time) {
+    const come = phase(time, 0.25 + 0.2 * idx, 0.8 + 0.2 * idx)
+    if (come <= 0) return
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(r.x + r.w / 2, r.y + r.h / 2 + 12 * (1 - come))
+    pen.rotate(r.tilt)
+    pen.translate(-r.w / 2, -r.h / 2)
+    paper(pen, 0, 0, r.w, r.h, 1.5, 8)
+    // 인쇄된 리뷰 논문 형태 (제목 막대 + 2단 본문 + 작은 도표)
+    const pad = 5
+    pen.fillStyle = rgba(INK, 0.75)
+    pen.fillRect(pad, 6, r.w * 0.62, 3)
+    pen.fillStyle = rgba(INK, 0.35)
+    pen.fillRect(pad, 11, r.w - pad * 2, 0.7)
+    const colW = (r.w - pad * 2 - 4) / 2
+    const rows = P.narrow ? 7 : 9
+    for (let c = 0; c < 2; c++) {
+      const cx = pad + c * (colW + 4)
+      for (let i = 0; i < rows; i++) {
+        const y = 15 + i * (P.narrow ? 5.2 : 5.8)
+        const hlStart = 1.05 + idx * 0.65 + (c * 2 + Math.floor(i / 3)) * 0.25
+        const active = i >= 1 && i <= 5 && ((idx === 0 && c === 0) || (idx === 1 && c === 1))
+        if (active) {
+          const sweep = phase(time, hlStart, hlStart + 0.35)
+          const fade = 1 - phase(time, T_S1B - 0.3, T_S1B + 0.25)
+          if (sweep > 0 && fade > 0) {
+            pen.fillStyle = rgba(MARK, 0.82 * fade)
+            pen.fillRect(cx - 1, y - 1.2, (colW + 2) * sweep, 4.4)
+          }
+        }
+        pen.fillStyle = rgba(INK, 0.36)
+        pen.fillRect(cx, y, i === rows - 1 ? colW * 0.6 : colW - (i % 3), 2)
+      }
+    }
+    pen.restore()
+  }
+
+  function drawStage1(pen, time) {
+    // Step 1: Review -> Field map
+    const revAlpha = phase(time, 0.3, 0.85)
+    text(pen, P.reviewLabel[0], P.reviewLabel[1], S.review, revAlpha, {
+      size: 11,
+      weight: 600,
+      align: 'center',
+      font: SERIF,
+    })
+    P.reviews.forEach((r, idx) => drawReview(pen, r, idx, time))
+
+    // Field map 문서
+    const fmCome = phase(time, 0.7, 1.3)
+    if (fmCome > 0) {
+      const fm = P.fmap
+      pen.save()
+      pen.globalAlpha = fmCome
+      pen.translate(0, 10 * (1 - fmCome))
+      paper(pen, fm.x, fm.y, fm.w, fm.h, 3, 11)
+      text(pen, fm.x + 9, fm.y + 19, S.fieldMap, 1, { size: 12, weight: 700 })
+      const pad = 7
+      const gap = 5
+      const cw = (fm.w - pad * 2 - gap) / 2
+      const ch = (fm.h - 29 - pad - gap) / 2
+      S.cells.forEach((lbl, i) => {
+        const cx = fm.x + pad + (i % 2) * (cw + gap)
+        const cy = fm.y + 27 + Math.floor(i / 2) * (ch + gap)
+        const fillAt = 1.65 + 0.52 * i
+        const filled = phase(time, fillAt, fillAt + 0.48)
+        const hot = lit(time, fillAt - 0.15, fillAt + 0.7)
+        box(pen, cx, cy, cw, ch, 4, hot > 0 ? rgba(MARK, 0.45 * hot) : '#f3f6f6', rgba(BLUE, 0.25 + 0.4 * filled), 0.9)
+        text(pen, cx + 5, cy + 15, lbl, 0.95, { size: 11, weight: 600, color: i === 3 ? CORAL : INK })
+        const wMax = cw - 10
+        if (filled > 0) {
+          bars(
+            pen,
+            cx + 5,
+            cy + 23,
+            [wMax * 0.92 * filled, wMax * 0.74 * phase(filled, 0.25, 1), wMax * 0.56 * phase(filled, 0.5, 1)],
+            7.5,
+            0.48,
+            2.6,
+            i === 3 ? CORAL : TEAL
+          )
+        }
+      })
+      pen.restore()
+      // 리뷰에서 Field map 각 칸으로 날아가는 글줄
+      for (let i = 0; i < 4; i++) {
+        const r = P.reviews[i % 2]
+        const start = [r.x + r.w - 4, r.y + 18 + (i % 2) * 20]
+        const pad = 7
+        const gap = 5
+        const cw = (fm.w - pad * 2 - gap) / 2
+        const ch = (fm.h - 29 - pad - gap) / 2
+        const end = [fm.x + pad + (i % 2) * (cw + gap) + cw * 0.45, fm.y + 27 + Math.floor(i / 2) * (ch + gap) + ch * 0.55]
+        const mid = [(start[0] + end[0]) / 2, Math.min(start[1], end[1]) - 14]
+        flyBar(pen, start, mid, end, (time - (1.2 + 0.52 * i)) / 0.65, DEEP, 16, 2.8)
+      }
+    }
+
+    // Step 2: 작은 데이터(data.csv) + 코드(run.py) -> method.md
+    const dCome = phase(time, T_S1B + 0.1, T_S1B + 0.65)
+    if (dCome > 0) {
+      const d = P.data
+      text(pen, d.x + 1, d.y - 6, S.dataFile, dCome, { size: 11, weight: 600, font: MONO, color: TEAL })
+      pen.save()
+      pen.globalAlpha = dCome
+      pen.translate(0, 8 * (1 - dCome))
+      paper(pen, d.x, d.y, d.w, d.h, 3, 9)
+      box(pen, d.x, d.y, d.w, 15, [3, 3, 0, 0], rgba(TEAL, 0.88))
+      const rows = P.narrow ? 3 : 4
+      const rh = (d.h - 15) / rows
+      const scan = lit(time, T_S1B + 0.85, T_S1B + 2.3)
+      for (let r = 0; r < rows; r++) {
+        const ry = d.y + 15 + r * rh
+        if (scan > 0) {
+          const hit = Math.max(0, 1 - Math.abs((time - (T_S1B + 1.0)) / 1.1 * rows - r))
+          if (hit > 0) glow(pen, d.x + 1, ry + 1, d.w - 2, rh - 1.5, 0.72 * hit * scan, 1)
+        }
+        pen.strokeStyle = rgba(INK, 0.12)
+        pen.lineWidth = 0.7
+        pen.beginPath()
+        pen.moveTo(d.x, ry)
+        pen.lineTo(d.x + d.w, ry)
+        pen.stroke()
+        for (let c = 0; c < 3; c++) {
+          const cw = d.w / 3
+          pen.fillStyle = rgba(INK, c === 0 ? 0.5 : 0.32)
+          pen.fillRect(d.x + c * cw + 5, ry + rh * 0.42, cw - 11, 2.5)
+        }
+      }
+      for (let c = 1; c < 3; c++) {
+        pen.strokeStyle = rgba(INK, 0.12)
+        pen.beginPath()
+        pen.moveTo(d.x + (d.w * c) / 3, d.y + 15)
+        pen.lineTo(d.x + (d.w * c) / 3, d.y + d.h)
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    const cCome = phase(time, T_S1B + 0.35, T_S1B + 0.85)
+    if (cCome > 0) {
+      const c = P.code
+      text(pen, c.x + 1, c.y - 6, S.codeFile, cCome, { size: 11, weight: 600, font: MONO, color: TEAL })
+      pen.save()
+      pen.globalAlpha = cCome
+      pen.translate(0, 8 * (1 - cCome))
+      paper(pen, c.x, c.y, c.w, c.h, 3, 9)
+      box(pen, c.x, c.y, c.w, 14, [3, 3, 0, 0], '#dfe6e6')
+      ;[CORAL, MARK, GREEN].forEach((hue, i) => {
+        pen.fillStyle = rgba(hue, 0.9)
+        pen.beginPath()
+        pen.arc(c.x + 8 + 7.5 * i, c.y + 7, 2.2, 0, Math.PI * 2)
+        pen.fill()
+      })
+      const lines = P.narrow ? 4 : 5
+      const step = (c.h - 22) / lines
+      const runP = clamp((time - (T_S1B + 1.15)) / 1.5)
+      const running = runP > 0 && runP < 1
+      for (let i = 0; i < lines; i++) {
+        const ly = c.y + 20 + i * step
+        if (running && Math.abs(runP * lines - (i + 0.5)) < 0.7) {
+          glow(pen, c.x + 5, ly - 3, c.w - 10, 9.5, 0.78, 2)
+        }
+        const ind = i === 1 || i === 2 ? 12 : 6
+        pen.fillStyle = rgba(i === 0 ? TEAL : i === 3 ? BLUE : CORAL, 0.75)
+        pen.fillRect(c.x + ind, ly, 16, 2.6)
+        pen.fillStyle = rgba(INK, 0.38)
+        pen.fillRect(c.x + ind + 20, ly, Math.max(12, c.w - ind - 30 - ((i * 7) % 14)), 2.6)
+      }
+      pen.restore()
+    }
+
+    // method.md 노트
+    const mCome = phase(time, T_S1B + 1.25, T_S1B + 1.85)
+    if (mCome > 0) {
+      const m = P.method
+      const ver = phase(time, T_S1B + 3.4, T_S1B + 3.9)
+      const verHot = lit(time, T_S1B + 3.35, T_S1B + 4.15)
+      pen.save()
+      pen.globalAlpha = mCome
+      pen.translate(0, 8 * (1 - mCome))
+      paper(pen, m.x, m.y, m.w, m.h, 3, 11)
+      text(pen, m.x + 9, m.y + 19, '#', 0.8, { size: 12, weight: 700, color: TEAL })
+      text(pen, m.x + 20, m.y + 19, S.methodFile, 1, { size: 11.5, weight: 600, font: MONO })
+      if (ver > 0) {
+        const vw = P.narrow ? 46 : P.lang === 'en' ? 76 : 58
+        if (verHot > 0) glow(pen, m.x + m.w - vw - 6, m.y + 5, vw, 21, 0.65 * verHot, 10)
+        pill(pen, m.x + m.w - 8, m.y + 18.5, P.narrow ? S.verifiedShort : S.verified, ver, {
+          bg: rgba(GREEN, 1),
+          fg: WHITE,
+          align: 'right',
+          size: 11,
+          h: 17,
+          padX: 6,
+        })
+      }
+      const rowStartY = m.y + (P.narrow ? 36 : 42)
+      const rowGap = P.narrow ? 19 : 26
+      const lblW = P.narrow ? 36 : 42
+      S.methodRows.forEach((lbl, i) => {
+        const ry = rowStartY + i * rowGap
+        const fillAt = T_S1B + 1.9 + 0.5 * i
+        const go = phase(time, fillAt, fillAt + 0.5)
+        const hot = lit(time, fillAt - 0.1, fillAt + 0.55)
+        if (hot > 0) glow(pen, m.x + 7, ry - 11, m.w - 14, 15, 0.62 * hot, 2)
+        text(pen, m.x + 9, ry, lbl, 0.9, { size: 11, weight: 600, color: TEAL })
+        const bw = (m.w - lblW - 22) * [0.88, 0.95, 0.78][i] * go
+        pen.fillStyle = rgba(i === 2 ? GREEN : INK, i === 2 ? 0.85 : 0.42)
+        pen.fillRect(m.x + lblW + 10, ry - 6, bw, 3)
+        if (!P.narrow && go > 0.4) {
+          pen.fillStyle = rgba(INK, 0.25)
+          pen.fillRect(m.x + lblW + 10, ry, bw * 0.68, 2.2)
+        }
+      })
+      pen.restore()
+
+      // data.csv와 run.py에서 method.md로 내려오는 검증 선과 조각
+      const dFrom = [P.data.x + P.data.w * 0.5, P.data.y + P.data.h + 1]
+      const cFrom = [P.code.x + P.code.w * 0.5, P.code.y + P.code.h + 1]
+      const mTop1 = [m.x + m.w * 0.3, m.y - 1]
+      const mTop2 = [m.x + m.w * 0.72, m.y - 1]
+      const lineG = phase(time, T_S1B + 1.5, T_S1B + 2.1)
+      curve(pen, dFrom, [dFrom[0], (dFrom[1] + mTop1[1]) / 2], mTop1, lineG, rgba(INK, 0.34), 1.1, [3, 3])
+      curve(pen, cFrom, [cFrom[0], (cFrom[1] + mTop2[1]) / 2], mTop2, lineG, rgba(INK, 0.34), 1.1, [3, 3])
+      flyBar(pen, dFrom, [dFrom[0], (dFrom[1] + mTop1[1]) / 2], mTop1, (time - (T_S1B + 1.75)) / 0.6, DEEP, 14, 2.8)
+      flyBar(pen, cFrom, [cFrom[0], (cFrom[1] + mTop2[1]) / 2], mTop2, (time - (T_S1B + 2.25)) / 0.6, DEEP, 14, 2.8)
+    }
+  }
+
+  /* ---- Stage 2: 주도 분석 (스테판) ---- */
+
+  function drawStage2(pen, time) {
+    // Stage 1 -> Stage 2 근거 연결선
+    const bridge1 = phase(time, T_S2A + 0.2, T_S2A + 0.95)
+    if (bridge1 > 0) {
+      if (P.narrow) {
+        const x = P.W / 2
+        const y0 = P.zones[0].y + P.zones[0].h + 1
+        const y1 = P.zones[1].y - 1
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, 0.55 * bridge1)
+        pen.lineWidth = 1.6
+        pen.beginPath()
+        pen.moveTo(x, y0)
+        pen.lineTo(x, y1 - 2)
+        pen.stroke()
+        tip(pen, [x, y0], [x, (y0 + y1) / 2], [x, y1], bridge1 * 0.75, TEAL, 4.5)
+        pen.restore()
+      } else {
+        const x0 = P.zones[0].x + P.zones[0].w + 1
+        const x1 = P.zones[1].x - 1
+        const y = P.design.y + 59
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, 0.55 * bridge1)
+        pen.lineWidth = 1.6
+        pen.beginPath()
+        pen.moveTo(x0, y)
+        pen.lineTo(x1 - 2, y)
+        pen.stroke()
+        tip(pen, [x0, y], [(x0 + x1) / 2, y], [x1, y], bridge1 * 0.75, TEAL, 4.5)
+        pen.restore()
+        flyBar(pen, [P.fmap.x + P.fmap.w, y], [(x0 + x1) / 2, y - 6], [P.design.x, y], (time - (T_S2A + 0.35)) / 0.7, DEEP, 14, 2.6)
+      }
+    }
+
+    // Step 3: 연구 설계
+    const desCome = phase(time, T_S2A + 0.35, T_S2A + 0.95)
+    if (desCome > 0) {
+      const ds = P.design
+      pen.save()
+      pen.globalAlpha = desCome
+      pen.translate(0, 8 * (1 - desCome))
+      paper(pen, ds.x, ds.y, ds.w, ds.h, 3, 11)
+      text(pen, ds.x + 9, ds.y + 19, '#', 0.8, { size: 12, weight: 700, color: CORAL })
+      text(pen, ds.x + 20, ds.y + 19, P.narrow ? S.designShort : S.designTitle, 1, { size: P.narrow ? 11.5 : 12.5, weight: 700 })
+      const labels = P.narrow ? S.designRowsShort : S.designRows
+      const y0 = ds.y + (P.narrow ? 39 : 44)
+      const gap = P.narrow ? 19 : 25
+      const colX = P.narrow ? 42 : P.lang === 'en' ? 78 : 54
+      labels.forEach((lbl, i) => {
+        const ry = y0 + i * gap
+        const at = T_S2A + 1.0 + 0.72 * i
+        const go = phase(time, at, at + 0.55)
+        const hot = lit(time, at - 0.15, at + 0.65)
+        if (hot > 0) glow(pen, ds.x + 7, ry - 11, ds.w - 14, 15, 0.68 * hot, 2)
+        text(pen, ds.x + 9, ry, lbl, 0.95, { size: 11, weight: 600, color: TEAL })
+        const bw = (ds.w - colX - 12) * [0.94, 0.82, 0.88][i] * go
+        pen.fillStyle = rgba(INK, 0.45)
+        pen.fillRect(ds.x + colX, ry - 6, bw, 3)
+        if (!P.narrow && go > 0.35) {
+          pen.fillStyle = rgba(INK, 0.24)
+          pen.fillRect(ds.x + colX, ry, bw * 0.62, 2.2)
+        }
+      })
+      pen.restore()
+    }
+
+    // Step 4: 실제 결과 + 실패 원인
+    const resCome = phase(time, T_S2B + 0.1, T_S2B + 0.7)
+    const failCome = phase(time, T_S2B + 0.95, T_S2B + 1.55)
+    if (resCome > 0) {
+      const ds = P.design
+      const rs = P.results
+      const fl = P.fail
+      if (!P.narrow) {
+        const a1 = [ds.x + ds.w * 0.28, ds.y + ds.h + 1]
+        const b1 = [rs.x + rs.w * 0.5, rs.y - 1]
+        curve(pen, a1, [a1[0], (a1[1] + b1[1]) / 2], b1, resCome, rgba(INK, 0.34), 1.1, [3, 3])
+        if (failCome > 0) {
+          const a2 = [ds.x + ds.w * 0.72, ds.y + ds.h + 1]
+          const b2 = [fl.x + fl.w * 0.5, fl.y - 1]
+          curve(pen, a2, [a2[0], (a2[1] + b2[1]) / 2], b2, failCome, rgba(CORAL, 0.5), 1.1, [3, 3])
+        }
+      }
+      // 실제 결과 차트
+      pen.save()
+      pen.globalAlpha = resCome
+      pen.translate(0, 8 * (1 - resCome))
+      paper(pen, rs.x, rs.y, rs.w, rs.h, 3, 10)
+      const resHot = lit(time, T_S2B + 0.5, T_S2B + 2.2)
+      if (resHot > 0) glow(pen, rs.x + 6, rs.y + 6, rs.w - 12, 16, 0.55 * resHot, 2)
+      text(pen, rs.x + 9, rs.y + 18, P.narrow ? S.resultsShort : S.resultsTitle, 1, { size: 11.5, weight: 700, color: TEAL })
+      const grow = phase(time, T_S2B + 0.6, T_S2B + 2.1)
+      miniChart(pen, rs.x + 4, rs.y + 24, rs.w - 8, rs.h - 28, grow, !P.narrow)
+      pen.restore()
+    }
+
+    if (failCome > 0) {
+      const fl = P.fail
+      pen.save()
+      pen.globalAlpha = failCome
+      pen.translate(0, 8 * (1 - failCome))
+      paper(pen, fl.x, fl.y, fl.w, fl.h, 3, 10)
+      text(pen, fl.x + 9, fl.y + 18, P.narrow ? S.failShort : S.failTitle, 1, { size: 11.5, weight: 700, color: CORAL })
+      // × 실행 1
+      const e1 = phase(time, T_S2B + 1.35, T_S2B + 2.05)
+      const y1 = fl.y + (P.narrow ? 36 : 42)
+      box(pen, fl.x + 9, y1 - 10, 13, 13, 6.5, rgba(CORAL, 0.92 * e1))
+      text(pen, fl.x + 15.5, y1, '×', e1, { size: 11, weight: 700, align: 'center', color: WHITE })
+      text(pen, fl.x + 26, y1, S.run1, e1, { size: 11, weight: 600 })
+      bars(pen, fl.x + 9, y1 + 8, [(fl.w - 18) * 0.9 * e1, (fl.w - 18) * 0.65 * e1], 7, 0.38, 2.5, CORAL)
+      // 원인 기록 (노란 강조)
+      const e2 = phase(time, T_S2B + 2.15, T_S2B + 2.95)
+      const fHot = lit(time, T_S2B + 2.1, T_S2B + 3.6)
+      const y2 = fl.y + (P.narrow ? 68 : 88)
+      if (fHot > 0) glow(pen, fl.x + 7, y2 - 11, fl.w - 14, P.narrow ? 19 : 34, 0.72 * fHot, 3)
+      text(pen, fl.x + 9, y2, P.narrow ? S.causeShort : S.causeLogged, e2, { size: 11, weight: 600, color: CORAL })
+      if (!P.narrow) {
+        bars(pen, fl.x + 9, y2 + 9, [(fl.w - 18) * 0.94 * e2, (fl.w - 18) * 0.72 * e2], 7.5, 0.5, 2.6, INK)
+      } else {
+        pen.fillStyle = rgba(INK, 0.45 * e2)
+        pen.fillRect(fl.x + 9, y2 + 7, (fl.w - 18) * 0.85 * e2, 2.5)
+      }
+      pen.restore()
+    }
+
+    // Step 5: 공동연구 미팅 & 확인 지점
+    const mtCome = phase(time, T_S2C + 0.1, T_S2C + 0.7)
+    if (mtCome > 0) {
+      const mt = P.meeting
+      const rs = P.results
+      const fl = P.fail
+      // 결과와 실패 원인이 미팅 문서로 모인다
+      const inG = phase(time, T_S2C + 0.4, T_S2C + 1.0)
+      const aR = [rs.x + rs.w * 0.5, rs.y + rs.h + 1]
+      const bR = [mt.x + mt.w * (P.narrow ? 0.5 : 0.28), mt.y - 1]
+      const aF = [fl.x + fl.w * 0.5, fl.y + fl.h + 1]
+      const bF = [mt.x + mt.w * (P.narrow ? 0.76 : 0.72), mt.y - 1]
+      curve(pen, aR, [aR[0], (aR[1] + bR[1]) / 2], bR, inG, rgba(GREEN, 0.55), 1.2, [3, 3])
+      curve(pen, aF, [aF[0], (aF[1] + bF[1]) / 2], bF, inG, rgba(CORAL, 0.6), 1.2, [3, 3])
+      flyBar(pen, aR, [aR[0], (aR[1] + bR[1]) / 2], bR, (time - (T_S2C + 0.55)) / 0.7, GREEN, 14, 3)
+      flyBar(pen, aF, [aF[0], (aF[1] + bF[1]) / 2], bF, (time - (T_S2C + 0.85)) / 0.7, CORAL, 14, 3)
+
+      pen.save()
+      pen.globalAlpha = mtCome
+      pen.translate(0, 8 * (1 - mtCome))
+      paper(pen, mt.x, mt.y, mt.w, mt.h, 3, 12)
+      text(pen, mt.x + 9, mt.y + 19, '#', 0.8, { size: 12, weight: 700, color: TEAL })
+      text(pen, mt.x + 20, mt.y + 19, S.meetingTitle, 1, { size: 12, weight: 700 })
+
+      const evG = phase(time, T_S2C + 1.05, T_S2C + 1.55)
+      const optG = phase(time, T_S2C + 1.65, T_S2C + 2.2)
+      const chkG = phase(time, T_S2C + 2.25, T_S2C + 2.85)
+      const chkHot = lit(time, T_S2C + 2.2, T_S2C + 4.1)
+
+      if (P.narrow) {
+        // 좁은 화면: 위줄 오른쪽에 근거 배지(너비 맞춰 정렬), 아래줄 선택지 A/B + 확인 지점
+        const fw = pill(pen, mt.x + mt.w - 8, mt.y + 18.5, S.failTag, evG, { bg: rgba(CORAL, 0.16), fg: CORAL, align: 'right', size: 11, h: 17, padX: 6 })
+        pill(pen, mt.x + mt.w - 14 - fw, mt.y + 18.5, S.resTag, evG, { bg: rgba(GREEN, 0.16), fg: TEAL, align: 'right', size: 11, h: 17, padX: 6 })
+        const oy = mt.y + 38
+        if (optG > 0) {
+          box(pen, mt.x + 9, oy, 74, 26, 4, chkG > 0.5 ? rgba(GREEN, 0.1) : '#f3f6f6', chkG > 0.5 ? rgba(GREEN, 0.65) : rgba(INK, 0.2), chkG > 0.5 ? 1.1 : 0.9)
+          text(pen, mt.x + 46, oy + 17, S.optAShort, optG, { size: 11, weight: 600, align: 'center', color: chkG > 0.5 ? TEAL : INK })
+          box(pen, mt.x + 89, oy, 74, 26, 4, '#f3f6f6', rgba(INK, 0.2), 0.9)
+          text(pen, mt.x + 126, oy + 17, S.optBShort, optG, { size: 11, weight: 600, align: 'center' })
+        }
+        if (chkG > 0) {
+          const cx = mt.x + 172
+          const cw = mt.w - 181
+          box(
+            pen,
+            cx,
+            oy,
+            cw,
+            26,
+            5,
+            rgba(MARK, mix(0.32, 0.92, chkHot) * chkG),
+            rgba(DEEP, 0.72 * chkG),
+            1.1
+          )
+          text(pen, cx + cw / 2, oy + 17, `✓ ${S.checkpointShort}`, chkG, { size: 11, weight: 700, align: 'center' })
+        }
+      } else {
+        // 넓은 화면: 3단 구성 (근거 -> 선택지 A/B -> 확인 지점 막대)
+        const ey = mt.y + 42
+        text(pen, mt.x + 10, ey, S.evidence, evG, { size: 11, weight: 600, color: TEAL })
+        const rx = mt.x + (P.lang === 'en' ? 68 : 44)
+        const w1 = pill(pen, rx, ey, S.resTag, evG, { bg: rgba(GREEN, 0.16), fg: TEAL, size: 11, h: 18, padX: 7 })
+        pill(pen, rx + w1 + 6, ey, S.failTag, evG, { bg: rgba(CORAL, 0.16), fg: CORAL, size: 11, h: 18, padX: 7 })
+
+        const oy = mt.y + 57
+        const ow = (mt.w - 26) / 2
+        if (optG > 0) {
+          box(pen, mt.x + 10, oy, ow, 26, 4, chkG > 0.5 ? rgba(GREEN, 0.1) : '#f3f6f6', chkG > 0.5 ? rgba(GREEN, 0.65) : rgba(INK, 0.22), chkG > 0.5 ? 1.1 : 0.9)
+          text(pen, mt.x + 10 + ow / 2, oy + 17, S.optA, optG, { size: 11, weight: 600, align: 'center', color: chkG > 0.5 ? TEAL : INK })
+          box(pen, mt.x + 16 + ow, oy, ow, 26, 4, '#f3f6f6', rgba(INK, 0.22), 0.9)
+          text(pen, mt.x + 16 + ow * 1.5, oy + 17, S.optB, optG, { size: 11, weight: 600, align: 'center' })
+        }
+
+        if (chkG > 0) {
+          const cy = mt.y + 94
+          box(
+            pen,
+            mt.x + 10,
+            cy,
+            mt.w - 20,
+            26,
+            5,
+            rgba(MARK, mix(0.32, 0.95, chkHot) * chkG),
+            rgba(DEEP, 0.72 * chkG),
+            1.1
+          )
+          text(pen, mt.x + mt.w / 2, cy + 17, `✓ ${S.checkpoint}`, chkG, { size: 11, weight: 700, align: 'center' })
+        }
+      }
+      pen.restore()
+    }
+  }
+
+  /* ---- Stage 3: 독립과 전수 (오타니) ---- */
+
+  function drawStage3(pen, time) {
+    // Stage 2 -> Stage 3 연결선 (칸 사이 여백을 따라 깔끔하게 잇는다)
+    const bridge2 = phase(time, T_S3A + 0.15, T_S3A + 0.8)
+    if (bridge2 > 0) {
+      if (P.narrow) {
+        const x = P.W / 2
+        const y0 = P.zones[1].y + P.zones[1].h + 1
+        const y1 = P.zones[2].y - 1
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, 0.55 * bridge2)
+        pen.lineWidth = 1.6
+        pen.beginPath()
+        pen.moveTo(x, y0)
+        pen.lineTo(x, y1 - 2)
+        pen.stroke()
+        tip(pen, [x, y0], [x, (y0 + y1) / 2], [x, y1], bridge2 * 0.75, TEAL, 4.5)
+        pen.restore()
+      } else {
+        const x0 = P.zones[1].x + P.zones[1].w + 1
+        const x1 = P.zones[2].x - 1
+        const y = P.figClaim.y + 59
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, 0.55 * bridge2)
+        pen.lineWidth = 1.6
+        pen.beginPath()
+        pen.moveTo(x0, y)
+        pen.lineTo(x1 - 2, y)
+        pen.stroke()
+        tip(pen, [x0, y], [(x0 + x1) / 2, y], [x1, y], bridge2 * 0.75, TEAL, 4.5)
+        pen.restore()
+      }
+    }
+
+    // Step 6a: 그림과 주장 (독립 원고 제안)
+    const fcCome = phase(time, T_S3A + 0.2, T_S3A + 0.8)
+    if (fcCome > 0) {
+      const fc = P.figClaim
+      const fcHot = lit(time, T_S3A + 0.5, T_S3A + 2.0)
+      pen.save()
+      pen.globalAlpha = fcCome
+      pen.translate(0, 8 * (1 - fcCome))
+      paper(pen, fc.x, fc.y, fc.w, fc.h, 3, 11)
+      text(pen, fc.x + 9, fc.y + 19, '#', 0.8, { size: 12, weight: 700, color: GREEN })
+      text(pen, fc.x + 20, fc.y + 19, S.figClaimTitle, 1, { size: P.narrow ? 11.5 : 12.5, weight: 700 })
+
+      // 왼쪽 작은 그림 (Fig. 1)
+      const fx = fc.x + 9
+      const fy = fc.y + 28
+      const fw = P.narrow ? 62 : 96
+      const fh = fc.h - 36
+      box(pen, fx, fy, fw, fh, 3, '#f3f6f6', rgba(INK, 0.14), 0.8)
+      text(pen, fx + 5, fy + 13, S.figLabel, 0.85, { size: 11, weight: 600, color: TEAL })
+      // 축 + 추세선과 점
+      const gx0 = fx + 8
+      const gx1 = fx + fw - 7
+      const gy0 = fy + 20
+      const gy1 = fy + fh - 7
+      pen.strokeStyle = rgba(INK, 0.5)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(gx0, gy0)
+      pen.lineTo(gx0, gy1)
+      pen.lineTo(gx1, gy1)
+      pen.stroke()
+      const lineG = phase(time, T_S3A + 0.6, T_S3A + 1.45)
+      if (lineG > 0) {
+        const pts = [[0.12, 0.78], [0.36, 0.56], [0.64, 0.34], [0.88, 0.18]]
+        pen.strokeStyle = rgba(GREEN, 0.95)
+        pen.lineWidth = 1.8
+        pen.beginPath()
+        pts.forEach(([px, py], i) => {
+          const x = mix(gx0, gx1, px * lineG)
+          const y = mix(gy0, gy1, py)
+          pen[i ? 'lineTo' : 'moveTo'](x, y)
+        })
+        pen.stroke()
+        pts.forEach(([px, py]) => {
+          const x = mix(gx0, gx1, px * lineG)
+          const y = mix(gy0, gy1, py)
+          pen.fillStyle = rgba(BLUE, 0.92 * lineG)
+          pen.beginPath()
+          pen.arc(x, y, 2.3, 0, Math.PI * 2)
+          pen.fill()
+        })
+      }
+
+      // 오른쪽 주장 + [Fig. 1] 대응
+      const cx = fx + fw + 8
+      const cw = fc.x + fc.w - cx - 8
+      const clG = phase(time, T_S3A + 1.0, T_S3A + 1.75)
+      if (fcHot > 0) glow(pen, cx - 2, fy + 1, cw + 4, 15, 0.65 * fcHot, 2)
+      text(pen, cx, fy + 13, S.claimHead, clG, { size: 11, weight: 600, color: TEAL })
+      bars(pen, cx, fy + 22, [cw * 0.95 * clG, cw * 0.78 * clG, cw * 0.84 * clG].slice(0, P.narrow ? 2 : 3), 8, 0.45, 2.6)
+      text(pen, cx, fy + fh - 4, '[Fig. 1]', phase(time, T_S3A + 1.45, T_S3A + 1.9), {
+        size: 11,
+        weight: 600,
+        font: MONO,
+        color: GREEN,
+      })
+      pen.restore()
+    }
+
+    // Step 6b: 중첩 작업 공간 폴더 project/ (AGENTS.md + wiki/)
+    const prCome = phase(time, T_S3A + 1.75, T_S3A + 2.45)
+    if (prCome > 0) {
+      const pr = P.proj
+      const prHot = lit(time, T_S3A + 2.0, T_S3B - 0.15)
+      if (!P.narrow) {
+        const a = [P.figClaim.x + P.figClaim.w * 0.5, P.figClaim.y + P.figClaim.h + 1]
+        const b = [pr.x + pr.w * 0.5, pr.y - 16]
+        curve(pen, a, [a[0], (a[1] + b[1]) / 2], b, prCome, rgba(INK, 0.34), 1.1, [3, 3])
+      }
+      pen.save()
+      pen.globalAlpha = prCome
+      pen.translate(0, 8 * (1 - prCome))
+      folder(pen, pr.x, pr.y, pr.w, pr.h, pr.tabW, 17, 'project/', '#dde7e7', rgba(TEAL, 0.48), 1, true)
+      text(pen, pr.x + pr.w - 3, pr.y - 4, P.narrow ? S.localRulesShort : S.localRules, prCome, {
+        size: 11,
+        weight: 600,
+        align: 'right',
+        color: TEAL,
+      })
+      // 내부 1: AGENTS.md
+      const pad = P.narrow ? 5 : 8
+      const gap = P.narrow ? 6 : 8
+      const aw = P.narrow ? 74 : (pr.w - pad * 2 - gap) / 2
+      const ww = P.narrow ? pr.w - pad * 2 - gap - aw : aw
+      const ah = pr.h - 18
+      const ax = pr.x + pad
+      const ay = pr.y + 10
+      const agG = phase(time, T_S3A + 2.1, T_S3A + 2.75)
+      if (agG > 0) {
+        pen.save()
+        pen.globalAlpha *= agG
+        if (prHot > 0) glow(pen, ax - 3, ay - 3, aw + 6, ah + 6, 0.58 * prHot, 5)
+        paper(pen, ax, ay, aw, ah, 3, 7)
+        text(pen, ax + (P.narrow ? 5 : 6), ay + 16, 'AGENTS.md', 1, { size: 11, weight: 600, font: MONO, color: TEAL, max: aw - 8 })
+        bars(pen, ax + (P.narrow ? 5 : 6), ay + 25, [aw - 14, aw - 22, aw - 16].slice(0, P.narrow ? 2 : 3), 8, 0.42, 2.5)
+        pill(pen, ax + (P.narrow ? 5 : 6), ay + ah - (P.narrow ? 9 : 11), S.rulesTag, 1, { bg: rgba(TEAL, 0.13), fg: TEAL, size: 11, h: 17, padX: 6 })
+        pen.restore()
+      }
+      // 내부 2: wiki/ 하위 폴더
+      const wx = ax + aw + gap
+      const wy = ay + 11
+      const wh = ah - 11
+      const wkG = phase(time, T_S3A + 2.5, T_S3A + 3.2)
+      if (wkG > 0) {
+        folder(pen, wx, wy, ww, wh, Math.min(50, ww - 6), 14, 'wiki/', '#eef4f4', rgba(GREEN, 0.5), wkG, true)
+        pen.save()
+        pen.globalAlpha *= wkG
+        paper(pen, wx + 5, wy + 7, ww - 10, P.narrow ? 19 : 26, 2, 4)
+        text(pen, wx + 8, wy + (P.narrow ? 20 : 24), 'index.md', 1, { size: 11, font: MONO, max: ww - 14 })
+        paper(pen, wx + 5, wy + (P.narrow ? 30 : 39), ww - 10, P.narrow ? 19 : 26, 2, 4)
+        text(pen, wx + 8, wy + (P.narrow ? 43 : 56), 'log.md', 1, { size: 11, font: MONO, max: ww - 14 })
+        pen.restore()
+      }
+      pen.restore()
+    }
+
+    // Step 7a: 인수인계 폴더 (handoff/)
+    const hoCome = phase(time, T_S3B + 0.1, T_S3B + 0.7)
+    if (hoCome > 0) {
+      const ho = P.handoff
+      if (!P.narrow) {
+        const a = [P.proj.x + P.proj.w * 0.28, P.proj.y + P.proj.h + 1]
+        const b = [ho.x + ho.w * 0.5, ho.y - 16]
+        curve(pen, a, [a[0], (a[1] + b[1]) / 2], b, hoCome, rgba(INK, 0.34), 1.1, [3, 3])
+      }
+      pen.save()
+      pen.globalAlpha = hoCome
+      pen.translate(0, 8 * (1 - hoCome))
+      const hoSend = lit(time, T_S3C, T_S3C + 1.5)
+      if (hoSend > 0) glow(pen, ho.x - 4, ho.y - 4, ho.w + 8, ho.h + 8, 0.58 * hoSend, 8)
+      folder(pen, ho.x, ho.y, ho.w, ho.h, ho.tabW, 17, 'handoff/', '#fff', rgba(TEAL, 0.55), 1, true)
+      text(pen, ho.x + 9, ho.y + 18, S.handoffHead, 1, { size: 11.5, weight: 700, color: TEAL })
+      S.handoffItems.forEach((item, i) => {
+        const at = T_S3B + 0.55 + 0.45 * i
+        const go = phase(time, at, at + 0.4)
+        const hot = lit(time, at - 0.1, at + 0.48)
+        let ix, iy, iw
+        if (P.narrow) {
+          const col = i < 3 ? 0 : 1
+          const row = i < 3 ? i : i - 3
+          ix = ho.x + 8 + col * 90
+          iy = ho.y + 39 + row * 21
+          iw = 84
+        } else {
+          ix = ho.x + 8
+          iy = ho.y + 39 + i * 21
+          iw = ho.w - 16
+        }
+        if (hot > 0) glow(pen, ix - 2, iy - 11.5, iw + 4, 15.5, 0.78 * hot, 2)
+        text(pen, ix, iy, '✓', go, { size: 11, weight: 700, color: GREEN })
+        text(pen, ix + 12, iy, item, go, { size: 11, weight: 600, max: iw - 12 })
+      })
+      pen.restore()
+    }
+
+    // Step 7b: 후배에게 전달 & 재현 실행 (Newcomer)
+    const ncCome = phase(time, T_S3C + 0.05, T_S3C + 0.65)
+    if (ncCome > 0) {
+      const ho = P.handoff
+      const nc = P.newcomer
+      const xfer = clamp((time - (T_S3C + 0.2)) / 0.95)
+      const a = [ho.x + ho.w + 1, ho.y + ho.h * 0.46]
+      const b = [nc.x - 4, nc.y + nc.h * 0.46]
+      const mid = [(a[0] + b[0]) / 2, a[1] - 8]
+      curve(pen, a, mid, b, phase(xfer, 0, 1), rgba(DEEP, 0.95), 2.2)
+      tip(pen, a, mid, b, phase(xfer, 0.78, 1), DEEP, 6)
+
+      pen.save()
+      pen.globalAlpha = ncCome
+      pen.translate(0, 8 * (1 - ncCome))
+      const done = phase(time, T_S3C + 2.45, T_S3C + 2.95)
+      if (done > 0) glow(pen, nc.x - 3.5, nc.y - 3.5, nc.w + 7, nc.h + 7, 0.52 * done, 6)
+      paper(pen, nc.x, nc.y, nc.w, nc.h, 4, 11)
+      pill(pen, nc.x + 8, nc.y + 18, S.newcomer, 1, {
+        bg: rgba(PURPLE, 0.16),
+        fg: PURPLE.map((v) => Math.round(v * 0.72)),
+        size: 11,
+        h: 17,
+        padX: 7,
+      })
+
+      const runP = phase(time, T_S3C + 1.05, T_S3C + 2.05)
+      const chartG = phase(time, T_S3C + 1.7, T_S3C + 2.55)
+      if (P.narrow) {
+        // 좁은 화면: 왼쪽 미니 터미널 + 오른쪽 재현 차트 + 하단 재현 확인 배지
+        const tx = nc.x + 8
+        const ty = nc.y + 28
+        box(pen, tx, ty, 48, 38, 3, rgba(INK, 0.94))
+        text(pen, tx + 5, ty + 16, '$ run', 1, { size: 11, font: MONO, color: WHITE })
+        box(pen, tx + 5, ty + 25, 38, 4, 2, 'rgba(255,255,255,0.22)')
+        box(pen, tx + 5, ty + 25, 38 * runP, 4, 2, rgba(MARK, 0.95))
+        miniChart(pen, nc.x + 60, ty - 2, 48, 42, chartG, false)
+        if (done > 0) {
+          box(pen, nc.x + 8, nc.y + nc.h - 26, nc.w - 16, 20, 10, rgba(GREEN, done))
+          text(pen, nc.x + nc.w / 2, nc.y + nc.h - 12.5, S.reproShort, done, { size: 11, weight: 700, align: 'center', color: WHITE })
+        }
+      } else {
+        // 넓은 화면: 위 터미널 -> 중간 재현 막대 차트 -> 아래 재현 확인 배지
+        const tx = nc.x + 8
+        const ty = nc.y + 28
+        const tw = nc.w - 16
+        box(pen, tx, ty, tw, 32, 3, rgba(INK, 0.94))
+        text(pen, tx + 7, ty + 14.5, '$ run_final', 1, { size: 11, font: MONO, color: WHITE })
+        box(pen, tx + 7, ty + 22, tw - 14, 4, 2, 'rgba(255,255,255,0.22)')
+        box(pen, tx + 7, ty + 22, (tw - 14) * runP, 4, 2, rgba(MARK, 0.95))
+        miniChart(pen, nc.x + 6, nc.y + 66, nc.w - 12, 45, chartG, false)
+        if (done > 0) {
+          box(pen, nc.x + 8, nc.y + nc.h - 26, nc.w - 16, 20, 10, rgba(GREEN, done))
+          text(pen, nc.x + nc.w / 2, nc.y + nc.h - 12.5, S.reproMatch, done, { size: 11, weight: 700, align: 'center', color: WHITE })
+        }
+      }
+      pen.restore()
+      slip(pen, a, mid, b, xfer, S.packetSlip)
+    }
+  }
+
+  /* ---- 전체 장면 ---- */
+
+  function paint(pen, time) {
+    const { W, H } = P
+    pen.globalAlpha = 1
+    pen.globalCompositeOperation = 'source-over'
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    for (let i = 0; i < 3; i++) drawZone(pen, i, time)
+    drawStage1(pen, time)
+    drawStage2(pen, time)
+    drawStage3(pen, time)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 716] : [722, 512]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+      P.lang = view.lang
+    },
+    paint,
+    caption(time, { L }) {
+      if (time < T_S1B) {
+        return L(
+          '합류 초기에는 핵심 리뷰 논문을 읽고 한 장짜리 분야 지도로 정리한다. 질문과 설명, 방법과 빈틈이 한눈에 모인다.',
+          'At onboarding, key review papers are distilled into a one-page field map of questions, views, methods and gaps.'
+        )
+      }
+      if (time < T_S2A) {
+        return L(
+          '대표 방법을 작은 데이터와 코드로 직접 실행해 검증한다. 확인된 절차는 재현 가능한 방법 문서(method.md)에 적는다.',
+          'A core method is run and verified on a small dataset. The confirmed steps are recorded in a reusable method.md note.'
+        )
+      }
+      if (time < T_S2B) {
+        return L(
+          '분야 지도와 방법 문서를 보고 자기 연구 질문과 설계를 쓴다. 가설과 비교 조건을 실행 전에 먼저 적는다.',
+          'Building on the field map and method note, the trainee drafts a research design with a question, hypothesis and controls.'
+        )
+      }
+      if (time < T_S2C) {
+        return L(
+          '분석을 돌리면 실제 결과와 함께 실패 원인도 기록한다. 실행이 어긋난 원인을 적어 두어야 다음 판단을 정확히 내릴 수 있다.',
+          'Running the analysis yields real results alongside an explicit failure log. Logged failures anchor the next decision.'
+        )
+      }
+      if (time < T_S3A) {
+        return L(
+          '공동연구 미팅에서 결과와 실패 기록, 선택지를 함께 놓고 판단한다. 확인 지점에서 근거와 아직 모르는 부분을 함께 논의하는 과정이 성장의 기준이다.',
+          'At the collaborator meeting, results, failures and options are weighed together. Passing checkpoints openly marks growth.'
+        )
+      }
+      if (time < T_S3B) {
+        return L(
+          '독립 단계에서는 그림과 주장을 스스로 제안한다. 과제가 커지면 자체 규칙(AGENTS.md)과 위키를 둔 중첩 작업 공간이 된다.',
+          'At independence, the trainee proposes figures and claims and grows the project into a nested workspace with its own AGENTS.md and wiki.'
+        )
+      }
+      if (time < T_S3C) {
+        return L(
+          '마지막 인수인계는 별도 폴더로 묶어 넘긴다. 목적과 정본 위치, 실행 방법, 결과, 열린 문제를 빠짐없이 담는다.',
+          'The final handoff is packaged as a standalone folder containing the purpose, canonical paths, run steps, results and open issues.'
+        )
+      }
+      return L(
+        '인수인계 폴더를 받은 후배가 그 문서만 보고 마지막 분석을 그대로 다시 돌릴 수 있으면 인수인계가 끝난다.',
+        'When a newcomer takes the handoff folder and cleanly reruns the final analysis from it alone, individual growth becomes a lasting lab asset.'
+      )
+    },
+    alt: ({ L }) =>
+      L(
+        '합류 단계에서 리뷰 논문으로 분야 지도를 만들고 작은 데이터와 코드로 method.md를 검증한다. 주도 분석 단계에서 연구 설계를 쓰고 실제 결과와 실패 원인을 기록해 공동연구 미팅의 확인 지점에서 선택지를 판단한다. 독립과 전수 단계에서 그림과 주장을 제안하고 자체 AGENTS.md와 wiki를 둔 중첩 작업 공간을 만든 뒤 다섯 항목을 담은 인수인계 폴더를 후배에게 넘겨 마지막 분석을 재현한다.',
+        'In onboarding, review papers are distilled into a field map and a small dataset with code verifies method.md. In led analysis, a research design yields results and a failure log that feed a lab meeting checkpoint with options. In independence and handoff, figures and claims grow into a nested project workspace with AGENTS.md and wiki, then a five-item handoff folder is transferred so a newcomer cleanly reruns the final analysis.'
+      ),
+  })
+})()
+</script>
+</body>
+</html>
