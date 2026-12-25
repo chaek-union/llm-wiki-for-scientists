@@ -2,7 +2,7 @@
 
 저자: [안준용 (Joon-Yong An), 고려대학교](https://joonanlab.github.io/team/)
 
-*마지막 수정: 2026년 12월 24일*
+*마지막 수정: 2026년 12월 25일*
 
 ![LLM-Wiki 만들기 표지](assets/front-cover.png)
 

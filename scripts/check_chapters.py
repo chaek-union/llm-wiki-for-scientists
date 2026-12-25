@@ -104,7 +104,10 @@ def check(path):
 
     n = len(text)
 
-    bolds = [] if intro_file else BOLD.findall(body)
+    bolds = [] if intro_file else [
+        b for b in BOLD.findall(body)
+        if not re.fullmatch(r"\*\*(?:그림|표)\d+-\d+[a-zA-Z0-9–-]*\*\*", b)
+    ]
     if bolds:
         problems.append(f"굵은 글씨 {len(bolds)}곳: {bolds[0][:30]}")
 
