@@ -12,7 +12,7 @@
 
 후보 검색 단계는 만 건이 넘는 문서 중에서 읽어 볼 만한 스무 건을 골라 주는 일까지만 맡으며 1위로 올라온 문서라도 직접 열어 본문을 읽어야 한다. 후보를 추리는 일은 기계가 잘하고 근거를 판정하는 일은 사람의 확인이 필요하다. 질문마다 내려가는 깊이도 다르다. 어떤 방법을 쓴 논문이 위키에 있는지 확인하는 질문은 후보 검색 단계에서 사실상 끝나고 그 논문이 무엇을 주장했는지 묻는 질문은 후보 문서를 읽는 단계에서 끝난다. 결과의 크기가 실제로 다른지, 두 논문의 결론이 왜 어긋나는지를 묻는 질문만 evidence note와 원문 PDF까지 내려가고 마지막 위키 반영 단계까지 가는 것은 그중에서도 다시 쓸 판단이 나온 경우뿐이다. 질문을 받았을 때 어디까지 내려갈 작업인지를 먼저 가늠하면 시간 배분이 달라진다. 사실 확인 하나에 원문 세 편을 여는 일과 비교 질문을 검색 결과 목록으로 끝내는 일은 정반대 방향의 같은 실수다. 애니메이션 9-1은 검색 순위 열 건을 실제로 읽어 질문한 관계가 적힌 세 건만 근거로 고르는 과정을 보여 준다.
 
-<iframe src="../assets/animations/candidates-to-evidence.html?v=2" title="애니메이션 9-1. 검색 후보에서 근거 선별과 종합 문서 갱신" loading="lazy" style="display:block;width:100%;height:562px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/candidates-to-evidence.html?v=3" title="애니메이션 9-1. 검색 후보에서 근거 선별과 종합 문서 갱신" loading="lazy" style="display:block;width:100%;height:562px;margin:1.5em 0 1em;border:0">
 
 ![애니메이션 9-1. 검색 후보에서 근거 선별과 종합 문서 갱신](../assets/animations/candidates-to-evidence.png)
 

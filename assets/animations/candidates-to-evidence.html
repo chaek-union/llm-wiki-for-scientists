@@ -111,7 +111,7 @@
           pen.beginPath()
           pen.roundRect(at, y - size + 0.4, w, w, 4)
           pen.fill()
-          text(pen, at + w / 2, y, part[1], alpha, { size: size - 0.5, weight: 600, align: 'center', color: WHITE })
+          text(pen, at + w / 2, y, part[1], alpha, { size, weight: 600, align: 'center', color: WHITE })
         }
         at += w + 1.5
       } else {
@@ -198,7 +198,7 @@
         pen.beginPath()
         pen.roundRect(10, 9, i > 8 ? 24 : 18, 17, 8.5)
         pen.fill()
-        text(pen, 10 + (i > 8 ? 12 : 9), 22, String(i + 1), badge, { size: 11.5, weight: 600, align: 'center', color: WHITE })
+        text(pen, 10 + (i > 8 ? 12 : 9), 22, String(i + 1), badge, { size: 12, weight: 600, align: 'center', color: WHITE })
         tx += (i > 8 ? 28 : 22) * fold
       }
       rich(pen, tx, 24 - 1.5 * fold, n.title, near, { size: 13 - 0.8 * fold, weight: 600 })
@@ -230,7 +230,7 @@
         pen.beginPath()
         pen.roundRect(12 + inner * m.x, my - mh / 2, mw, mh, 3.5)
         pen.fill()
-        text(pen, 12 + inner * m.x + 7, my + 4.1, m.key, near * flat * words, { size: 11, weight: 600, align: 'center', color: WHITE })
+        text(pen, 12 + inner * m.x + 7, my + 4.1, m.key, near * flat * words, { size: 12, weight: 600, align: 'center', color: WHITE })
       }
     }
     // 중심 문장
@@ -379,7 +379,7 @@
       pen.fillStyle = rgba(MARK, 0.85)
       pen.fillRect(L + mix(0, 2 * cw, phase(t, 1.5, 2)), ty + 38, cw, row)
     }
-    text(pen, L, ty + 8, 'Table 1', 1, { size: 11.5, weight: 700, font: SERIF })
+    text(pen, L, ty + 8, 'Table 1', 1, { size: 12, weight: 700, font: SERIF })
     for (const at of [14, 14 + row + 1, 14 + 2 * row + 5]) bar(pen, L, ty + at - 2, inner, 0.9, 0.75)
     ;['A', 'B', 'C'].forEach((key, c) => rich(pen, L + cw * (c + 0.5) - 7.5, ty + 29.5, `{${key}}`, 1, { size: 12 }))
     const vals = '늘림,같음,없음'.split(',')
