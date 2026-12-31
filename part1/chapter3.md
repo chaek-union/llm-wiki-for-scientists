@@ -30,9 +30,9 @@ Wiki 층을 서술할 때 원문은 소유라는 말을 쓴다. "The LLM owns th
 
 Karpathy의 원형은 에이전트가 관리하는 문서를 wiki 한 층에 둔다. 연구 논문을 다루려면 이 층에 두 종류의 Markdown 문서가 필요하다. Evidence note에는 논문 한 편을 끝까지 읽고 확인한 내용을 적고 논문마다 하나만 만든다. 종합 문서에는 여러 논문을 함께 읽고 내린 판단을 적는다. 두 가지를 한 문서에 섞으면 어떤 문장이 논문에서 확인한 것이고 어떤 문장이 나중에 내린 판단인지 구분하기 어렵다. 연구자용 LLM-Wiki는 이 둘을 나누고 원본 PDF를 별도로 보관한다. 지침 파일에는 각 문서에 들어갈 항목과 문서 사이를 연결하는 방법을 적는다. 원본 PDF는 처음 받은 상태로 보관한다. 자료는 **그림3-1a**처럼 원본 PDF에서 evidence note, 종합 문서의 순서로 한 방향으로만 정리되며 **그림3-1b**의 경계 벽이 비공개 작업과 외부 참고 자료, 웹 검색을 지식 층 밖으로 갈라 둔다.
 
-![그림 3-1. 연구자용 로컬 LLM-Wiki의 단방향 지식 흐름과 경계 규칙](../assets/figures/chapter3_figure1_v2.png)
+![그림 3-1. 연구자용 로컬 LLM-Wiki의 단방향 지식 흐름과 경계](../assets/figures/chapter3_figure1_v3.png)
 
-*그림 3-1. 연구자용 로컬 LLM-Wiki의 단방향 지식 흐름과 경계 규칙. 패널 a는 수정 금지 원자료(`papers/`)에서 논문당 한 편의 evidence note(`wiki/sources/`)를 거쳐 세 종합 하위 폴더(`overviews/`, `concepts/`, `questions/`)로 흐르는 단방향 구조와 synthesis-orphan 차단 규칙을 보여 준다. 패널 b는 Obsidian vault 루트(`wiki/`)를 중심으로 `agenda/` 비공개 차단(원칙 8), `materials/` 위키링크 금지, 외부 웹 차단(원칙 1)과 하단 운영 기반(`AGENTS.md`, `logs/`, `index.md`, `scripts/`)의 관계를 나타낸다.*
+*그림 3-1. 연구자용 로컬 LLM-Wiki의 단방향 지식 흐름과 경계. (a) 지식은 고치지 않는 원문 PDF(`papers/`)에서 논문마다 한 편인 논문 노트(evidence note, `wiki/sources/`)로, 다시 여러 논문을 묶은 종합 문서로 한 방향으로만 흐른다. 종합 문서와 아직 잇지 않은 논문 노트는 ingest가 끝나지 않은 상태이며 그림에서는 연한 색 문서 한 장이다. (b) 출판 논문을 읽고 얻은 지식과 판단만 `wiki/`에 둔다. 비공개 작업(`agenda/`), 참고 자료(`materials/`)와 웹 검색 결과는 벽 바깥에 둔다. 운영 규칙(`AGENTS.md`)과 작업 기록(`logs/`)은 폴더 전체의 바탕이다.*
 
 | 문서 | 담는 내용 | 주로 쓰는 때 |
 |---|---|---|
