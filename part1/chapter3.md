@@ -8,7 +8,7 @@
 
 Andrej Karpathy는 2026년 4월에 질문할 때마다 문서를 다시 읽는 문제를 줄이기 위해 LLM-Wiki를 제안했다. 정본은 [Karpathy의 Gist](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)이고 Gist 한 편에 `llm-wiki.md` 파일 하나가 들어 있다. 분량은 짧고 코드도 없으며 읽는 사람이 자기 자료에 맞춰 채워 넣도록 의도적으로 추상적으로 쓰였다. LLM이 미리 Markdown 위키를 만들어 갱신해 두고 질문마다 답을 새로 계산하지 않도록 하자는 제안이다. 한 번 얻은 요약과 교차 연결과 모순 기록이 문서로 저장되므로 다음 질문은 그 문서 위에서 시작한다. 원문이 쓴 표현은 "The wiki is a persistent, compounding artifact."다. 원자료에서 뽑아낸 판단과 그 판단의 출처까지 함께 문서로 저장된다. 조각을 찾아 답하는 방식은 자료가 늘어도 매번 처음부터 찾지만 위키를 유지하면 이전 정리 위에서 다음 질문을 이어 갈 수 있다. 다만 선행 비용이 들고 한 번 잘못 적힌 판단은 누가 지울 때까지 계속 재사용된다. 뒤의 성질이 이 방식의 진짜 위험이어서 이 책의 나머지가 다루는 규칙과 점검은 대부분 그 위험을 관리하는 장치다. 이 기본 구조는 애니메이션 3-1로 볼 수 있다.
 
-<iframe src="../assets/animations/karpathy-wiki.html?v=2" title="애니메이션 3-1. Karpathy 원형의 위키 정리와 응답 흐름" loading="lazy" style="display:block;width:100%;height:550px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/karpathy-wiki.html?v=3" title="애니메이션 3-1. Karpathy 원형의 위키 정리와 응답 흐름" loading="lazy" style="display:block;width:100%;height:550px;margin:1.5em 0 1em;border:0">
 
 ![애니메이션 3-1. Karpathy 원형의 위키 정리와 응답 흐름](../assets/animations/karpathy-wiki.png)
 

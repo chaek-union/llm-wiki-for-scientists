@@ -22,7 +22,7 @@ LLM-Wiki는 폴더 안의 Markdown 문서를 사람이 소유하고 AI 에이전
 
 ChatGPT가 등장하고 AI를 이용해서 논문을 빠르게 요약하고 읽는 일이 많아졌다. 읽어야 할 논문은 늘 밀려 있고 전문을 처음부터 끝까지 눈으로 훑을 시간은 없으니 흥미로운 논문을 발견할 때마다 PDF를 대화창에 올려 빠르게 파악하는 방식을 썼다. 한 편을 읽는 동안에는 이 방식이 잘 작동하지만 며칠 뒤부터 한계가 드러난다. 이삼일 지나 또 흥미로운 논문을 발견하고 같은 방식으로 읽다 보면 그 논문이 며칠 전에 읽은 논문과 이어져 있다는 것을 알아채게 된다. 연구자가 읽는 논문은 무작위로 흩어져 있지 않다. 자기 관심사를 따라 비슷한 주제를 계속 찾아 읽으므로 새로 발견한 논문의 내용이 앞서 읽은 내용과 이어지는 일이 흔하다. 그래서 두 편의 PDF를 한 대화에 함께 올려 비교해 달라고 시키는 다음 단계로 자연스럽게 넘어갔고 읽은 논문이 분야를 넘어 이어지며 질문이 자라는 흐름은 애니메이션 1-1에서 볼 수 있다.
 
-<iframe src="../assets/animations/question-network.html?v=2" title="애니메이션 1-1. 읽은 논문이 이어지며 질문이 자라는 과정" loading="lazy" style="display:block;width:100%;height:525px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/question-network.html?v=3" title="애니메이션 1-1. 읽은 논문이 이어지며 질문이 자라는 과정" loading="lazy" style="display:block;width:100%;height:525px;margin:1.5em 0 1em;border:0">
 
 ![애니메이션 1-1. 읽은 논문이 이어지며 질문이 자라는 과정](../assets/animations/question-network.png)
 
