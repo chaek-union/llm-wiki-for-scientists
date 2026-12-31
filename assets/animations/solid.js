@@ -34,9 +34,62 @@ window.solidAnimation = async ({ wasm, picture, describe, sizes, words, caption,
       draw(pen)
       pen.restore()
     },
-    /** 번호표의 숫자. C++의 badge()가 at[900]부터 적는다 */
-    badges(at, alpha = () => 1) {
-      for (let i = 900; at[i + 3] > 0; i += 4) if (at[i + 2] > 5) this.say(String(at[i + 3]), at[i], at[i + 1] + 0.48 * at[i + 2], alpha(at[i], at[i + 1]), { size: 1.4 * at[i + 2], color: '#fff', halo: 0 })
+    /** 번호표의 글자. C++의 badge()가 at[900]부터 적는다. names를 주면 번호 대신 그 글자를 쓴다 */
+    badges(at, alpha = () => 1, names) {
+      for (let i = 900; at[i + 3] > 0; i += 4) if (at[i + 2] > 5) this.say(names ? names[at[i + 3] - 1] : String(at[i + 3]), at[i], at[i + 1] + 0.48 * at[i + 2], alpha(at[i], at[i + 1]), { size: 1.4 * at[i + 2], color: '#fff', halo: 0 })
+    },
+    /** 말풍선. (x, y)는 위쪽 모서리이고 align이 기준 쪽을 정한다. tags는 끝에 붙는 [색, 글자], tail은 꼬리 끝의 자리다. 폭을 돌려준다 */
+    bubble(text, x, y, alpha = 1, { me = false, align = 'left', size = 13, tags = [], tail, color, h = 31 } = {}) {
+      pen.save()
+      pen.font = `600 ${size}px ${view.font}`
+      const lines = text.split('\n')
+      const tall = h + (lines.length - 1) * 1.45 * size
+      const w = Math.max(...lines.map((v) => pen.measureText(v).width)) + 26 + 23 * tags.length
+      const left = align === 'left' ? x : align === 'right' ? x - w : x - w / 2
+      if (alpha > 0.004) {
+        pen.globalAlpha *= Math.min(1, alpha)
+        pen.translate(0, 6 * (1 - alpha))
+        Object.assign(pen, { shadowColor: 'rgba(28,52,56,.28)', shadowBlur: 10, shadowOffsetY: 3, fillStyle: color || (me ? '#26383a' : '#fff') })
+        pen.beginPath()
+        pen.roundRect(left, y, w, tall, 12)
+        if (tail) {
+          const side = tail[0] < left ? left + 1 : tail[0] > left + w ? left + w - 1 : 0
+          const edge = tail[1] < y ? y + 1 : y + tall - 1
+          for (const [n, d] of [[0, -6], [1, 0], [2, 6]]) pen[n ? 'lineTo' : 'moveTo'](...(n === 1 ? tail : side ? [side, y + tall / 2 + d] : [Math.min(left + w - 16, Math.max(left + 16, tail[0])) + d, edge]))
+        }
+        pen.fill()
+        pen.shadowColor = 'transparent'
+        pen.textAlign = 'left'
+        pen.fillStyle = me || color ? '#fff' : '#26383a'
+        lines.forEach((v, n) => pen.fillText(v, left + 13, y + h / 2 + 0.36 * size + n * 1.45 * size))
+        tags.forEach(([hue, name], n) => {
+          const cx = left + w - 20 - 23 * (tags.length - 1 - n)
+          pen.fillStyle = hue
+          pen.beginPath()
+          pen.arc(cx, y + h / 2, 9.5, 0, 7)
+          pen.fill()
+          pen.fillStyle = '#fff'
+          pen.textAlign = 'center'
+          pen.font = `600 12px ${view.font}`
+          pen.fillText(name, cx, y + h / 2 + 4.2)
+        })
+      }
+      pen.restore()
+      return w
+    },
+    /** 마우스 화살표 */
+    cursor(x, y, alpha = 1) {
+      if (alpha <= 0.004) return
+      pen.save()
+      pen.globalAlpha *= alpha
+      pen.translate(x, y)
+      pen.beginPath()
+      for (const [i, p] of [[0, 0], [0, 17], [4.2, 13.2], [7, 19.4], [9.8, 18.1], [7.1, 12], [12.6, 11.6]].entries()) pen[i ? 'lineTo' : 'moveTo'](...p)
+      pen.closePath()
+      Object.assign(pen, { fillStyle: '#26383a', strokeStyle: '#fff', lineWidth: 1.3 })
+      pen.fill()
+      pen.stroke()
+      pen.restore()
     },
   })
 
