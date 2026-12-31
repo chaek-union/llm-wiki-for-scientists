@@ -14,7 +14,7 @@
  * 1장. LLM-Wiki를 시작하게 된 계기.
  *
  * 둥근 받침 하나가 분야 하나이고, 세워 둔 종이가 논문 한 편이다. 주황색 공은 연구자의 질문이다. 읽은 논문을 따라
- * 굴러가며 커지고, 여러 분야를 지난 뒤 자기 논문에 둘러싸인 질문이 된다. 입체 그림은 C++ 프로그램
+ * 떠서 지나가며 커지고, 여러 분야를 지난 뒤 자기 논문에 둘러싸인 질문이 된다. 입체 그림은 C++ 프로그램
  * (question-network.wasm)이 이 브라우저 안에서 그리고, 이 파일은 분야 이름과 물음표를 얹는다.
  * 원본 C++는 원고 저장소의 llm-wiki-for-scientists/part1/chapter1/question-network-cpp/와 solid-cpp/에 있다.
  */
@@ -52,7 +52,7 @@
     seconds: END,
     words,
     caption(time, { L }) {
-      if (time < 3.2) return L('논문 한 편을 읽고 작은 질문이 하나 생긴다.', 'Reading one paper raises one small question.')
+      if (time < 2.9) return L('논문 한 편을 읽고 작은 질문이 하나 생긴다.', 'Reading one paper raises one small question.')
       if (time < 8.8) return L('관심사를 따라 읽다 보면 새로 읽은 논문이 앞서 읽은 논문과 이어진다. 작은 네트워크가 생긴다.', 'Reading along an interest, each new paper connects to earlier ones. A small network forms.')
       if (time < 14.4) return L('질문은 옆 분야로 넘어간다. 거기서 읽은 논문이 처음의 네트워크와 이어진다.', 'The question crosses into a neighbouring field, and the papers read there join the first network.')
       if (time < 22.8) return L('분야를 옮겨 갈 때마다 네트워크가 넓어지고 질문도 함께 자란다.', 'With each new field the network widens, and the question grows with it.')
