@@ -27,6 +27,17 @@ window.solidAnimation = async ({ wasm, picture, describe, sizes, words, caption,
       pen.fillText(text, x, y)
       pen.restore()
     },
+    /** 기운 종이 위에 그린다. C++의 write()가 at[i..i+5]에 적은 자리와 두 방향을 쓴다 */
+    on(at, i, draw) {
+      pen.save()
+      pen.transform(at[i + 2], at[i + 3], at[i + 4], at[i + 5], at[i], at[i + 1])
+      draw(pen)
+      pen.restore()
+    },
+    /** 번호표의 숫자. C++의 badge()가 at[900]부터 적는다 */
+    badges(at, alpha = () => 1) {
+      for (let i = 900; at[i + 3] > 0; i += 4) if (at[i + 2] > 5) this.say(String(at[i + 3]), at[i], at[i + 1] + 0.48 * at[i + 2], alpha(at[i], at[i + 1]), { size: 1.4 * at[i + 2], color: '#fff', halo: 0 })
+    },
   })
 
   try {
