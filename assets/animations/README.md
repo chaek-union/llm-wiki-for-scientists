@@ -7,7 +7,7 @@
 | `player.js` | 재생, 시간 막대, 언어, 높이 맞춤을 맡는 공용 코드 |
 | `<장면>.html` | 장면 하나의 그림과 설명 문구 |
 | `solid.js` | 입체 장면의 `.wasm`을 불러와 `player.js`에 잇는 공용 코드 |
-| `<장면>.wasm` | 입체 장면의 그림. 지금은 `question-network`, `chatbot-and-agent`, `karpathy-wiki`, `candidates-to-evidence`에 있다 |
+| `<장면>.wasm` | 입체 장면의 그림. 지금은 `question-network`, `karpathy-wiki`, `candidates-to-evidence`에 있다 |
 | `<장면>.png` | 장면의 완성 그림. PDF와 자바스크립트가 없는 화면에 쓴다 |
 
 ## 장면을 더하는 방법
